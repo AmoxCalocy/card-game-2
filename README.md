@@ -136,16 +136,6 @@ Locus/knowledge/
 - `Assets/Scripts/Core/GameUi.cs`：静态页面路由和交互绑定。
 - `Assets/Scripts/Core/BattleView.cs`：运行时战斗与奖励页面。
 
-## 设计与开发文档
-
-- [游戏设计文档](Locus/knowledge/design/game-design-document.md)
-- [MVP 配置表](Locus/knowledge/design/mvp-configuration-tables.md)
-- [术语表](Locus/knowledge/design/glossary.md)
-- [游戏状态流转](Locus/knowledge/design/game-state-flow.md)
-- [架构与文件职责](Locus/knowledge/memory/unity-project-understanding/architecture.md)
-- [实施计划](Locus/knowledge/memory/unity-project-understanding/implementation-plan.md)
-- [实施进度](Locus/knowledge/memory/unity-project-understanding/progress.md)
-
 ## 当前限制
 
 - 仅以 Windows、键盘和鼠标为首发目标。
