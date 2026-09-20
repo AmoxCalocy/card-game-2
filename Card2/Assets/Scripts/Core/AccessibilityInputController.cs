@@ -538,6 +538,7 @@ namespace OneJourney.Core
     public sealed class AccessibilityFocusIndicator : MonoBehaviour, ISelectHandler, IDeselectHandler
     {
         private Outline _outline;
+        private GameObject _focusBorder;
         private bool _configured;
 
         public void Configure(Graphic targetGraphic)
@@ -545,6 +546,15 @@ namespace OneJourney.Core
             if (_configured) return;
             _configured = true;
             if (targetGraphic == null) return;
+
+            _focusBorder = transform.Find("FocusBorder")?.gameObject;
+            if (_focusBorder != null)
+            {
+                _focusBorder.SetActive(false);
+                if (EventSystem.current != null && EventSystem.current.currentSelectedGameObject == gameObject)
+                    _focusBorder.SetActive(true);
+                return;
+            }
 
             _outline = targetGraphic.gameObject.AddComponent<Outline>();
             _outline.effectColor = new Color(1f, 0.86f, 0.28f, 1f);
@@ -558,16 +568,19 @@ namespace OneJourney.Core
 
         public void OnSelect(BaseEventData eventData)
         {
-            if (_outline != null) _outline.enabled = true;
+            if (_focusBorder != null) _focusBorder.SetActive(true);
+            else if (_outline != null) _outline.enabled = true;
         }
 
         public void OnDeselect(BaseEventData eventData)
         {
-            if (_outline != null) _outline.enabled = false;
+            if (_focusBorder != null) _focusBorder.SetActive(false);
+            else if (_outline != null) _outline.enabled = false;
         }
 
         private void OnDisable()
         {
+            if (_focusBorder != null) _focusBorder.SetActive(false);
             if (_outline != null) _outline.enabled = false;
         }
     }

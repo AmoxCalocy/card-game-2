@@ -1713,11 +1713,11 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 7706536498364720935, guid: 2365a213866a22147bba9ac20b8dd164, type: 3}
       propertyPath: m_SizeDelta.x
-      value: -160
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 7706536498364720935, guid: 2365a213866a22147bba9ac20b8dd164, type: 3}
       propertyPath: m_SizeDelta.y
-      value: -120
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 7706536498364720935, guid: 2365a213866a22147bba9ac20b8dd164, type: 3}
       propertyPath: m_LocalPosition.x

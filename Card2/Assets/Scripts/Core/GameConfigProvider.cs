@@ -19,6 +19,17 @@ namespace OneJourney.Core
 
         public static void Initialize()
         {
+#if !UNITY_EDITOR
+            // 正式非 Development Player 永久锁定 Release，避免公开包通过命令行重新开启测试入口。
+            if (!Debug.isDebugBuild)
+            {
+                IsReleaseLocked = true;
+                ApplyMode(GameMode.Release);
+                Debug.Log("[GameConfigProvider] 正式 Player 已锁定 Release 模式");
+                return;
+            }
+#endif
+
             IsReleaseLocked = HasArgument("-releaseMode");
 
             GameMode startupMode;
