@@ -84,6 +84,9 @@
 
 ## 快速启动
 
+1. 下载 `OneJourney_0.1.0_Windows_x64.zip`
+2. 解压全部文件
+3. 运行 `OneJourney.exe`
 
 ## 操作方式
 
