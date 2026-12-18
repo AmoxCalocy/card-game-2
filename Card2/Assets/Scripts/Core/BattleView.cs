@@ -582,7 +582,6 @@ namespace OneJourney.Core
 
         private void OnRewardContinue()
         {
-            Hide();
             var ui = FindObjectOfType<GameUi>();
             if (ui != null)
             {
@@ -609,7 +608,9 @@ namespace OneJourney.Core
                     + (CombatManager.CanPlayerAct ? "你的回合" : "敌方行动中");
             if (_energyText != null)
                 _energyText.text = "能量 " + CombatManager.Energy + "/" + CombatManager.MaxEnergy;
-            if (_moraleText != null) _moraleText.text = "士气 " + CombatManager.Morale;
+            if (_moraleText != null)
+                _moraleText.text = "士气 " + CombatManager.Morale + (CombatManager.SharpenReady
+                    ? $"  <size=70%><color=#E9BD5A>打磨 +{GameStartParameters.CampSharpenDamage}</color></size>" : "");
             if (_plunderText != null) _plunderText.text = "掠夺 " + CombatManager.Plunder;
         }
 
@@ -812,9 +813,19 @@ namespace OneJourney.Core
 
         private void RefreshDeckCounts()
         {
-            if (CombatManager.Deck == null) return;
-            if (_drawPileText != null) _drawPileText.text = "抽牌堆\n" + CombatManager.Deck.DrawPileCount;
-            if (_discardPileText != null) _discardPileText.text = "弃牌堆\n" + CombatManager.Deck.DiscardPileCount;
+            var deck = CombatManager.Deck;
+            if (deck == null) return;
+            if (_drawPileText != null)
+            {
+                int limit = GameStartParameters.MaxHandSize;
+                bool full = deck.HandSize >= limit;
+                string hint = full ? "手牌已满" : $"上限 {limit} 张";
+                if (deck.BlockedDrawCount > 0)
+                    hint = $"抽牌时已满\n少抽 {deck.BlockedDrawCount} 张";
+                string color = full || deck.BlockedDrawCount > 0 ? "#FFCA68" : "#C2CCDB";
+                _drawPileText.text = $"抽牌堆\n{deck.DrawPileCount}\n\n<color={color}>手牌 {deck.HandSize}/{limit}\n<size=80%>{hint}</size></color>";
+            }
+            if (_discardPileText != null) _discardPileText.text = "弃牌堆\n" + deck.DiscardPileCount;
         }
 
         public void RefreshAccessibilityScope()

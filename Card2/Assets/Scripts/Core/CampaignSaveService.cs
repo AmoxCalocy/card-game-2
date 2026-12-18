@@ -12,7 +12,7 @@ namespace OneJourney.Core
     /// </summary>
     public static class CampaignSaveService
     {
-        public const int CurrentSchemaVersion = 1;
+        public const int CurrentSchemaVersion = 2;
 
         private const string PrimaryFileName = "campaign-save.json";
         private const string BackupFileName = "campaign-save.backup.json";
@@ -254,7 +254,7 @@ namespace OneJourney.Core
                     return false;
                 }
 
-                if (envelope.SchemaVersion != CurrentSchemaVersion)
+                if (envelope.SchemaVersion != 1 && envelope.SchemaVersion != CurrentSchemaVersion)
                 {
                     issue = "不支持的存档版本 " + envelope.SchemaVersion + "（当前版本 " + CurrentSchemaVersion + "）";
                     return false;
@@ -274,6 +274,7 @@ namespace OneJourney.Core
                 }
 
                 data = JsonUtility.FromJson<CampaignSaveData>(envelope.Payload);
+                if (envelope.SchemaVersion == 1) MigrateVersionOneHealth(data);
                 if (!CampaignSaveValidator.Validate(data, out issue))
                 {
                     data = null;
@@ -287,6 +288,31 @@ namespace OneJourney.Core
                 issue = "读取失败：" + ex.Message;
                 data = null;
                 return false;
+            }
+        }
+
+        // 旧档按疾病修正后的生命比例换算，存活者向上取整。越界值交由校验器拒绝。
+        private static void MigrateVersionOneHealth(CampaignSaveData data)
+        {
+            var resources = data?.Resources;
+            if (resources != null && resources.PlayerDisease >= 0 && resources.PlayerDisease <= CombatStatus.MaxDisease)
+            {
+                int penalty = resources.PlayerDisease * CombatStatus.DiseaseMaxHpPenalty;
+                int oldMax = 45 - penalty;
+                int newMax = GameStartParameters.PlayerMaxHp - penalty;
+                if (resources.PlayerMissingHp >= 0 && resources.PlayerMissingHp < oldMax)
+                    resources.PlayerMissingHp = resources.PlayerMissingHp * newMax / oldMax;
+            }
+
+            if (data?.Partners == null) return;
+            foreach (var partner in data.Partners)
+            {
+                if (partner?.Id != "P01" || partner.Disease < 0 || partner.Disease > CombatStatus.MaxDisease) continue;
+                int penalty = partner.Disease * CombatStatus.DiseaseMaxHpPenalty;
+                int oldMax = 42 - penalty;
+                int newMax = PartnerRoster.Find(partner.Id).Def.MaxHp - penalty;
+                if (partner.CurrentHp > 0 && partner.CurrentHp <= oldMax)
+                    partner.CurrentHp = (partner.CurrentHp * newMax + oldMax - 1) / oldMax;
             }
         }
 
@@ -371,6 +397,8 @@ namespace OneJourney.Core
             if (!ValidateIds(data.BuildingIds, "建筑", id => BuildingCatalog.Find(id) != null, out issue)) return false;
             if (!ValidateIds(data.EventFlags, "事件标记", id => EventCatalog.Find(id) != null, out issue)) return false;
             if (data.Flags == null) return Fail("战役标记缺失", out issue);
+            if (!Enum.IsDefined(typeof(CampAction), data.Flags.UsedCampAction))
+                return Fail("营地行动标记无效", out issue);
             if (!ValidateMap(data.Map, out issue)) return false;
             if (!ValidateRunRecords(data.RunRecords, out issue)) return false;
 
@@ -398,6 +426,8 @@ namespace OneJourney.Core
             if (data.Risk < 0 || data.Risk > GameStartParameters.RiskThreshold) return Fail("风险越界", out issue);
             if (data.PlayerFatigue < 0 || data.PlayerFatigue > CombatStatus.MaxFatigue) return Fail("主角疲劳越界", out issue);
             if (data.PlayerDisease < 0 || data.PlayerDisease > CombatStatus.MaxDisease) return Fail("主角疾病越界", out issue);
+            int maxHp = GameStartParameters.PlayerMaxHp - data.PlayerDisease * CombatStatus.DiseaseMaxHpPenalty;
+            if (data.PlayerMissingHp < 0 || data.PlayerMissingHp >= maxHp) return Fail("主角生命越界", out issue);
             return true;
         }
 

@@ -47,7 +47,7 @@ namespace OneJourney.Core
 
         static PartnerRoster()
         {
-            AddDef(new PartnerDef("P01", "阿德里安", "防护", "坚守", 42, 5,
+            AddDef(new PartnerDef("P01", "阿德里安", "防护", "坚守", 30, 5,
                 "战斗开始时主角获得 4 护甲", "C12", "E04"));
             AddDef(new PartnerDef("P02", "米蕾", "后勤", "医师", 30, 2,
                 "首次打出治疗牌额外恢复 2 生命", "C34", "E11"));
@@ -127,6 +127,11 @@ namespace OneJourney.Core
                 p.CurrentHp = u.IsAlive ? u.CurrentHp : 0;
                 p.Disease = u.Disease;
                 p.Fatigue = u.Fatigue;
+                if (!u.IsAlive)
+                {
+                    p.IsInActiveTeam = false;
+                    _activeTeam.Remove(p);
+                }
             }
         }
 

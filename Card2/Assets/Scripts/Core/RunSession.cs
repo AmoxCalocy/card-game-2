@@ -62,6 +62,11 @@ namespace OneJourney.Core
         public static int Reputation { get; private set; }
         public static int Materials { get; private set; }
         public static int Risk { get; private set; }              // 当前区域风险 0-10
+        public static int PlayerHp { get; private set; }
+        public static int PlayerMaxHp => GameStartParameters.PlayerMaxHp - PlayerDisease * CombatStatus.DiseaseMaxHpPenalty;
+        public static CampAction UsedCampAction { get; private set; }
+        public static bool SharpenPending { get; private set; }
+        public static bool EquipPending { get; private set; }
         public static int PlayerFatigue { get; private set; }     // 主角战役疲劳（粮食不足惩罚，0-3）
         public static int PlayerDisease { get; private set; }     // 主角战役疾病（A2-19，事件/战斗同步）
         public static bool AmbushPending { get; private set; }    // 危机伏击待触发标记（风险达阈值时置位）
@@ -263,7 +268,7 @@ namespace OneJourney.Core
         private static void InitTestCombat()
         {
             PartnerRoster.InitTestRoster();
-            var player = CombatUnit.CreatePlayer(45, 6);
+            var player = CreateCampaignPlayer();
             var team = PartnerRoster.BuildCombatTeam(player);
 
             var cfg = EncounterConfig.All[((_testEncounterIndex % EncounterConfig.All.Length) + EncounterConfig.All.Length) % EncounterConfig.All.Length];
@@ -339,6 +344,10 @@ namespace OneJourney.Core
             Risk = 0;
             PlayerFatigue = 0;
             PlayerDisease = 0;
+            PlayerHp = PlayerMaxHp;
+            UsedCampAction = CampAction.None;
+            SharpenPending = false;
+            EquipPending = false;
             AmbushPending = false;
             CurrentEvent = null;
             PendingEventChoice = EventOptionChoiceKind.None;
@@ -372,6 +381,10 @@ namespace OneJourney.Core
             Risk = 0;
             PlayerFatigue = 0;
             PlayerDisease = 0;
+            PlayerHp = PlayerMaxHp;
+            UsedCampAction = CampAction.None;
+            SharpenPending = false;
+            EquipPending = false;
             AmbushPending = false;
             CurrentEvent = null;
             PendingEventChoice = EventOptionChoiceKind.None;
@@ -822,28 +835,44 @@ namespace OneJourney.Core
             Materials -= b.CostMaterial;
             Reputation -= b.CostReputation;
             BuiltBuildings.Add(id);
+            int foodBefore = Food;
+            if (id == "B01") Food = Clamp(Food + BuildingCatalog.TentFood, 0, GameStartParameters.MaxFood);
             if (id == "B03") _freeUpgradePending = true; // 铁匠铺首次建成可免费升级 1 张卡
 
             RecordResolution("建筑", "建造 " + b.DisplayName,
                 "支付 财富" + b.CostWealth + " 建材" + b.CostMaterial + " 声望" + b.CostReputation
                 + "（当前 财富" + Wealth + " 建材" + Materials + " 声望" + Reputation + "）；" + b.EffectText);
-            LastCampResult = "建成 " + b.DisplayName + "：" + b.EffectText;
+            LastCampResult = "建成 " + b.DisplayName + "：" + (id == "B01"
+                ? $"粮食 +{Food - foodBefore}（当前 {Food}）" : b.EffectText);
             CampaignSaveService.TryAutosave(SaveCheckpointKind.Camp, out _);
             return LastCampResult;
         }
 
-        /// <summary>进入营地节点结算（A2-21/A2-22）：风险 -2；B01 建成时本区域首次进营地粮食 +4；R02 铁锅同理。</summary>
+        /// <summary>仅在进入新营地时执行。恢复 Camp 检查点不重复发放入口奖励。</summary>
         public static string EnterCampNode()
         {
             var effects = new System.Collections.Generic.List<string>();
+            UsedCampAction = CampAction.None;
             Risk = Clamp(Risk - GameStartParameters.CampRiskReduction, 0, GameStartParameters.RiskThreshold);
             effects.Add("风险 -" + GameStartParameters.CampRiskReduction + "（当前 " + Risk + "）");
 
             if (HasBuilding("B01") && !_campBonusUsedThisRegion)
             {
                 _campBonusUsedThisRegion = true;
-                Food = Clamp(Food + 4, 0, GameStartParameters.MaxFood);
-                effects.Add("储粮帐篷：粮食 +4（当前 " + Food + "）");
+                int before = Food;
+                Food = Clamp(Food + BuildingCatalog.TentFood, 0, GameStartParameters.MaxFood);
+                effects.Add("储粮帐篷：粮食 +" + (Food - before));
+            }
+
+            if (HasBuilding("B02"))
+            {
+                int total = HealAtCamp(null, BuildingCatalog.ClinicHealing);
+                foreach (var partner in PartnerRoster.All)
+                {
+                    if (partner.IsRecruited && partner.IsAlive)
+                        total += HealAtCamp(partner, BuildingCatalog.ClinicHealing);
+                }
+                effects.Add("野战医棚：全队共恢复 " + total + " 生命");
             }
 
             if (HasRelic("R02") && !_relicCampFoodUsedThisRegion)
@@ -860,29 +889,106 @@ namespace OneJourney.Core
             return result;
         }
 
-        /// <summary>营地基础服务 S01 篝火休整：选择 1 名存活单位移除 1 层疲劳。
-        /// 配置表的「恢复至最大生命 25%」部分留待战役生命系统（MVP 未实现战役 HP）。</summary>
+        public static bool CanRest(string unitId)
+        {
+            if (unitId == "PLAYER") return PlayerHp > 0 && (PlayerHp < PlayerMaxHp || PlayerFatigue > 0);
+            if (string.IsNullOrEmpty(unitId)) return false;
+            var p = PartnerRoster.Find(unitId);
+            return p != null && p.IsRecruited && p.IsAlive && (p.CurrentHp < p.EffectiveMaxHp || p.Fatigue > 0);
+        }
+
+        private static int HealAtCamp(PartnerState partner, int amount)
+        {
+            int current = partner == null ? PlayerHp : partner.CurrentHp;
+            int max = partner == null ? PlayerMaxHp : partner.EffectiveMaxHp;
+            if (current <= 0 || current >= max) return 0;
+            int healed = Math.Min(amount, max - current);
+            if (partner == null) PlayerHp += healed;
+            else partner.CurrentHp += healed;
+            return healed;
+        }
+
+        public static string CampActionBlockReason(CampAction action)
+        {
+            if (CurrentState != GameState.Camp) return "请先进入营地";
+            if (UsedCampAction != CampAction.None) return "本次营地行动已用";
+            switch (action)
+            {
+                case CampAction.Rest:
+                    if (CanRest("PLAYER")) return null;
+                    foreach (var p in PartnerRoster.All)
+                        if (CanRest(p.Def.Id)) return null;
+                    return "全队生命已满且没有疲劳";
+                case CampAction.Sharpen:
+                    return SharpenPending ? "武器已打磨，等待下一场战斗" : null;
+                case CampAction.Equip:
+                    return EquipPending ? "装备已整备，等待下一场战斗" : null;
+                case CampAction.Gather:
+                    return Food >= GameStartParameters.MaxFood && Materials >= GameStartParameters.MaxBuildingMaterials
+                        ? "粮食与建材均已满" : null;
+                default:
+                    return "未知行动";
+            }
+        }
+
         public static string CampfireRest(string unitId)
         {
-            string name = UnitDisplayName(unitId);
-            if (name == null) return "该单位不可用";
-            if (unitId == "PLAYER")
+            return UseCampAction(CampAction.Rest, unitId);
+        }
+
+        public static string UseCampAction(CampAction action, string unitId = null)
+        {
+            string block = CampActionBlockReason(action);
+            if (block != null) return block;
+            string result;
+            switch (action)
             {
-                if (PlayerFatigue <= 0) return "主角没有疲劳";
-                PlayerFatigue--;
-            }
-            else
-            {
-                var p = PartnerRoster.Find(unitId);
-                if (p.Fatigue <= 0) return name + " 没有疲劳";
-                p.Fatigue--;
+                case CampAction.Rest:
+                    if (!CanRest(unitId)) return "请选择受伤或疲劳的存活队员";
+                    var p = unitId == "PLAYER" ? null : PartnerRoster.Find(unitId);
+                    int max = p == null ? PlayerMaxHp : p.EffectiveMaxHp;
+                    int healed = HealAtCamp(p, (max * GameStartParameters.CampRestPercent + 99) / 100);
+                    bool tired = (p == null ? PlayerFatigue : p.Fatigue) > 0;
+                    if (tired)
+                    {
+                        if (p == null) PlayerFatigue--;
+                        else p.Fatigue--;
+                    }
+                    result = UnitDisplayName(unitId) + " 休整" + (healed > 0 ? $"，恢复 {healed} 生命" : "")
+                        + (tired ? "，移除 1 层疲劳" : "");
+                    break;
+                case CampAction.Sharpen:
+                    SharpenPending = true;
+                    result = $"打磨武器：下场战斗首次普通伤害 +{GameStartParameters.CampSharpenDamage}";
+                    break;
+                case CampAction.Equip:
+                    EquipPending = true;
+                    result = $"整备装备：下场战斗全队初始护甲 +{GameStartParameters.CampEquipArmor}";
+                    break;
+                case CampAction.Gather:
+                    int foodBefore = Food;
+                    int materialsBefore = Materials;
+                    Food = Clamp(Food + GameStartParameters.CampGatherFood, 0, GameStartParameters.MaxFood);
+                    Materials = Clamp(Materials + GameStartParameters.CampGatherMaterials, 0, GameStartParameters.MaxBuildingMaterials);
+                    result = $"搜集物资：粮食 +{Food - foodBefore}，建材 +{Materials - materialsBefore}";
+                    break;
+                default:
+                    return "未知行动";
             }
 
-            string result = name + " 移除 1 层疲劳";
+            UsedCampAction = action;
             LastCampResult = result;
-            RecordResolution("营地", "篝火休整", result);
+            RecordResolution("营地", "免费行动", result);
             CampaignSaveService.TryAutosave(SaveCheckpointKind.Camp, out _);
             return result;
+        }
+
+        internal static void ConsumeCampPreparation(out bool sharpen, out bool equip)
+        {
+            sharpen = SharpenPending;
+            equip = EquipPending;
+            SharpenPending = false;
+            EquipPending = false;
         }
 
         /// <summary>B02 野战医棚：选择 1 名存活单位移除受伤或 1 层疾病（MVP：移除 1 层疾病）。</summary>
@@ -1145,10 +1251,7 @@ namespace OneJourney.Core
 
         private static void StartEventCombat(EventOptionDef opt)
         {
-            // 使用当前上阵队伍；无上阵伙伴时初始化测试队伍保证可战
-            if (PartnerRoster.ActiveCount == 0) PartnerRoster.InitTestRoster();
-            var player = CombatUnit.CreatePlayer(45, 6);
-            var team = PartnerRoster.BuildCombatTeam(player);
+            var team = BuildCampaignTeam();
 
             var enemies = new System.Collections.Generic.List<CombatUnit>();
             foreach (var id in opt.CombatEnemyIds)
@@ -1271,9 +1374,7 @@ namespace OneJourney.Core
                 return StartAmbushCombat();
             }
 
-            if (PartnerRoster.ActiveCount == 0) PartnerRoster.InitTestRoster();
-            var player = CombatUnit.CreatePlayer(45, 6);
-            var team = PartnerRoster.BuildCombatTeam(player);
+            var team = BuildCampaignTeam();
 
             var enemies = new System.Collections.Generic.List<CombatUnit>();
             string enemyId = node.EnemyPoolIds[Random.Next(node.EnemyPoolIds.Length)];
@@ -1310,9 +1411,7 @@ namespace OneJourney.Core
                 ? new[] { "EN06", "EN08" }
                 : new[] { "EN01", "EN02" };
 
-            if (PartnerRoster.ActiveCount == 0) PartnerRoster.InitTestRoster();
-            var player = CombatUnit.CreatePlayer(45, 6);
-            var team = PartnerRoster.BuildCombatTeam(player);
+            var team = BuildCampaignTeam();
 
             var enemies = new System.Collections.Generic.List<CombatUnit>();
             foreach (var id in ids)
@@ -1438,14 +1537,41 @@ namespace OneJourney.Core
             return result;
         }
 
-        /// <summary>战斗胜利后同步主角战役疲劳（粮食不足惩罚的长期效果）。</summary>
+        private static List<CombatUnit> BuildCampaignTeam()
+        {
+            // 首次参战沿用默认前排。不能清空后备、重置已受伤伙伴或复活阵亡者。
+            if (PartnerRoster.ActiveCount == 0)
+            {
+                var front = PartnerRoster.Find("P01");
+                if (front.IsAlive)
+                {
+                    if (!front.IsRecruited) PartnerRoster.Recruit(front.Def.Id);
+                    PartnerRoster.SetActiveTeam(new[] { front.Def.Id });
+                }
+            }
+            return PartnerRoster.BuildCombatTeam(CreateCampaignPlayer());
+        }
+
+        private static CombatUnit CreateCampaignPlayer()
+        {
+            var player = CombatUnit.CreatePlayer(GameStartParameters.PlayerMaxHp, GameStartParameters.PlayerCommandDamage);
+            player.Disease = PlayerDisease;
+            player.Fatigue = PlayerFatigue;
+            player.CurrentHp = PlayerHp;
+            return player;
+        }
+
+        /// <summary>胜利后只保留主角生命、疾病和疲劳。</summary>
         public static void SyncPlayerFromCombat(System.Collections.Generic.IReadOnlyList<CombatUnit> team)
         {
             foreach (var u in team)
             {
                 if (u.IsPlayerCharacter)
                 {
-                    PlayerFatigue = u.IsAlive ? u.Fatigue : PlayerFatigue;
+                    if (!u.IsAlive) return;
+                    PlayerFatigue = u.Fatigue;
+                    PlayerDisease = u.Disease;
+                    PlayerHp = Math.Min(u.CurrentHp, PlayerMaxHp);
                     return;
                 }
             }
@@ -1626,6 +1752,7 @@ namespace OneJourney.Core
                     Reputation = Reputation,
                     Materials = Materials,
                     Risk = Risk,
+                    PlayerMissingHp = PlayerMaxHp - PlayerHp,
                     PlayerFatigue = PlayerFatigue,
                     PlayerDisease = PlayerDisease,
                     AmbushPending = AmbushPending
@@ -1643,6 +1770,9 @@ namespace OneJourney.Core
                 Flags = new CampaignFlagSaveData
                 {
                     GrasslandBossDefeated = GrasslandBossDefeated,
+                    UsedCampAction = UsedCampAction,
+                    SharpenPending = SharpenPending,
+                    EquipPending = EquipPending,
                     CampBonusUsedThisRegion = _campBonusUsedThisRegion,
                     EventWealthBonusUsedThisRegion = _eventWealthBonusUsedThisRegion,
                     FreeUpgradePending = _freeUpgradePending,
@@ -1670,6 +1800,10 @@ namespace OneJourney.Core
             Risk = data.Resources.Risk;
             PlayerFatigue = data.Resources.PlayerFatigue;
             PlayerDisease = data.Resources.PlayerDisease;
+            PlayerHp = PlayerMaxHp - data.Resources.PlayerMissingHp;
+            UsedCampAction = data.Flags.UsedCampAction;
+            SharpenPending = data.Flags.SharpenPending;
+            EquipPending = data.Flags.EquipPending;
             AmbushPending = data.Resources.AmbushPending;
 
             CampaignDeck = new CampaignDeck(data.Deck.Cards);
@@ -1724,6 +1858,10 @@ namespace OneJourney.Core
             Risk = 0;
             PlayerFatigue = 0;
             PlayerDisease = 0;
+            PlayerHp = PlayerMaxHp;
+            UsedCampAction = CampAction.None;
+            SharpenPending = false;
+            EquipPending = false;
             AmbushPending = false;
             CurrentEvent = null;
             PendingEventChoice = EventOptionChoiceKind.None;
@@ -1782,6 +1920,7 @@ namespace OneJourney.Core
         public static void SetPlayerDiseaseForTest(int value)
         {
             PlayerDisease = System.Math.Clamp(value, 0, CombatStatus.MaxDisease);
+            PlayerHp = Math.Min(PlayerHp, PlayerMaxHp);
         }
 
         public static string DisplayName(GameState state)

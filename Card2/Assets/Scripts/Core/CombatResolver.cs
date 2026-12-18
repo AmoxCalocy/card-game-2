@@ -83,6 +83,13 @@ namespace OneJourney.Core
                 return target.DisplayName + " 未受到伤害";
             }
 
+            if (fromPlayer && CombatManager.SharpenReady)
+            {
+                CombatManager.SharpenReady = false;
+                amount += GameStartParameters.CampSharpenDamage;
+                RunRecord.Log(RecordCategory.General, $"打磨武器：伤害 +{GameStartParameters.CampSharpenDamage}");
+            }
+
             // 士气：玩家回合首次造成普通伤害时，每层 +2 伤害，触发后清空（仅玩家来源伤害）
             if (fromPlayer && !CombatManager.MoraleUsedThisTurn && CombatManager.Morale > 0)
             {
@@ -227,6 +234,7 @@ namespace OneJourney.Core
             }
 
             // 从手牌移除（暂存，结算后加入对应区域）
+            CombatManager.Deck.ClearDrawNotice();
             CombatManager.Deck.Hand.RemoveAt(handIndex);
             bool exhausted = false;
 
@@ -249,6 +257,15 @@ namespace OneJourney.Core
 
             RunRecord.Log(RecordCategory.General, "打出 " + card.DisplayName + "（" + cardId + "）");
             return string.Join("\n", texts);
+        }
+
+        private static string DrawCards(int count)
+        {
+            var deck = CombatManager.Deck;
+            int drawn = deck.DrawToHand(count, GameStartParameters.MaxHandSize);
+            return deck.BlockedDrawCount > 0
+                ? $"抽 {drawn} 张（手牌已满，少抽 {deck.BlockedDrawCount} 张）"
+                : $"抽 {drawn} 张";
         }
 
         private static string ApplyEffect(CardEffect eff, TargetType cardTargetType,
@@ -337,8 +354,7 @@ namespace OneJourney.Core
 
                 case CardEffectType.Draw:
                 {
-                    CombatManager.Deck.DrawToHand(eff.P0, GameStartParameters.MaxHandSize);
-                    return "抽 " + eff.P0 + " 张";
+                    return DrawCards(eff.P0);
                 }
 
                 case CardEffectType.ApplyBleed:
@@ -614,7 +630,7 @@ namespace OneJourney.Core
 
                 case CardEffectType.DrawThenDiscard:
                 {
-                    CombatManager.Deck.DrawToHand(eff.P0, GameStartParameters.MaxHandSize);
+                    string drawResult = DrawCards(eff.P0);
                     int toDiscard = eff.P1;
                     for (int i = 0; i < toDiscard && CombatManager.Deck.HandSize > 0; i++)
                     {
@@ -622,7 +638,7 @@ namespace OneJourney.Core
                         string cid = CombatManager.Deck.Hand[idx];
                         CombatManager.Deck.DiscardFromHand(cid);
                     }
-                    return "抽 " + eff.P0 + " 弃 " + toDiscard;
+                    return drawResult + "，弃 " + toDiscard + " 张";
                 }
 
                 case CardEffectType.DiscardThenDraw:
@@ -633,8 +649,7 @@ namespace OneJourney.Core
                         string cid = CombatManager.Deck.Hand[0];
                         CombatManager.Deck.DiscardFromHand(cid);
                     }
-                    CombatManager.Deck.DrawToHand(eff.P1, GameStartParameters.MaxHandSize);
-                    return "弃 " + eff.P0 + " 抽 " + eff.P1;
+                    return "弃 " + eff.P0 + " 张，" + DrawCards(eff.P1);
                 }
 
                 case CardEffectType.ExhaustThenDraw:
@@ -645,8 +660,7 @@ namespace OneJourney.Core
                         string cid = CombatManager.Deck.Hand[idx];
                         CombatManager.Deck.ExhaustFromHand(cid);
                     }
-                    CombatManager.Deck.DrawToHand(eff.P0, GameStartParameters.MaxHandSize);
-                    return "消耗 1 张，抽 " + eff.P0 + " 张";
+                    return "消耗 1 张，" + DrawCards(eff.P0);
                 }
 
                 case CardEffectType.Choice:
@@ -660,8 +674,7 @@ namespace OneJourney.Core
                     }
                     else
                     {
-                        CombatManager.Deck.DrawToHand(1, GameStartParameters.MaxHandSize);
-                        return "应急：抽 1 张";
+                        return "应急：" + DrawCards(1);
                     }
                 }
 

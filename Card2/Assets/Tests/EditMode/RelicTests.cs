@@ -86,7 +86,7 @@ namespace OneJourney.Tests.EditMode
         }
 
         [Test]
-        public void R02_AndB01_StackTo8()
+        public void R02_AndB01_StackTo7()
         {
             RunSession.SetMaterialsForTest(10);
             RunSession.TryBuildBuilding("B01");
@@ -95,7 +95,7 @@ namespace OneJourney.Tests.EditMode
 
             RunSession.EnterCampNode();
 
-            Assert.AreEqual(foodBefore + 8, RunSession.Food, "铁锅 + 储粮帐篷叠加 +8");
+            Assert.AreEqual(foodBefore + 7, RunSession.Food, "铁锅 + 储粮帐篷叠加 +7");
         }
 
         // ---- R03 琥珀护符：每场战斗开始全队 +3 护甲 ----

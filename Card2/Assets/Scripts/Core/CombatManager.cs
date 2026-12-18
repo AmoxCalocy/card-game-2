@@ -26,8 +26,7 @@ namespace OneJourney.Core
 
     /// <summary>
     /// 战斗生命周期 + 回合结构（实施计划 A1-6 / A1-7）。
-    /// MVP 固定玩家先手，能量每回合重置为 3；回合开始至少抽 1 张，
-    /// 手牌少于 4 张时补至 4 张，未使用手牌保留且上限为 5 张。
+    /// 玩家先手，回合开始抽牌并重置能量，回合结束弃掉未使用的手牌。
     /// </summary>
     public static class CombatManager
     {
@@ -40,7 +39,7 @@ namespace OneJourney.Core
 
         public static int TurnNumber { get; private set; }
         public static int Energy { get; private set; }
-        public const int MaxEnergy = 3;
+        public const int MaxEnergy = GameStartParameters.BaseEnergy;
 
         /// <summary>队伍士气 0-3 层（共享）：玩家回合首次造成普通伤害时每层 +2 伤害，触发后清空。</summary>
         public static int Morale { get; private set; }
@@ -78,6 +77,8 @@ namespace OneJourney.Core
 
         /// <summary>当前遭遇类型（用于奖励生成与遗物触发）。</summary>
         public static EncounterConfig.EncounterType CurrentEncounterType { get; set; }
+
+        public static bool SharpenReady { get; internal set; }
 
         // A2-22 遗物战斗级触发标记（每场战斗重置）
         /// <summary>R06 狼牙坠饰：本场战斗主角首次普通伤害加成已用。</summary>
@@ -134,13 +135,20 @@ namespace OneJourney.Core
 
             Deck = new CombatDeck();
             Deck.InitFromCampaign(campaignDeck, RunSession.Random);
-            Deck.DrawToHand(GameStartParameters.InitialHandSize, GameStartParameters.MaxHandSize);
 
             Phase = CombatPhase.Running;
             RunRecord.Log(RecordCategory.General, "战斗开始：玩家 " + PlayerTeam.Count + " 人 vs 敌人 " + EnemyTeam.Count + " 个，牌组 " + campaignDeck.Count + " 张");
 
             // A2-22 遗物战斗开始效果
             ApplyCombatStartRelics();
+            RunSession.ConsumeCampPreparation(out bool sharpen, out bool equip);
+            SharpenReady = sharpen;
+            if (equip)
+            {
+                foreach (var member in PlayerTeam)
+                    if (member.IsAlive) member.AddArmor(GameStartParameters.CampEquipArmor);
+                RunRecord.Log(RecordCategory.General, $"整备装备：全队护甲 +{GameStartParameters.CampEquipArmor}");
+            }
 
             BeginPlayerTurn();
         }
@@ -170,7 +178,7 @@ namespace OneJourney.Core
 
         // ------- 回合流转 -------
 
-        /// <summary>玩家回合开始：至少抽 1 张，手牌少于目标数量时补齐；重置能量并结算回合开始状态。</summary>
+        /// <summary>玩家回合开始：结算状态，恢复能量，抽取基础和额外手牌。</summary>
         public static void BeginPlayerTurn()
         {
             if (!IsActive || Phase != CombatPhase.Running) return;
@@ -183,19 +191,17 @@ namespace OneJourney.Core
 
             RunRecord.Log(RecordCategory.General, "第 " + TurnNumber + " 回合开始，能量重置为 " + MaxEnergy);
 
+            // 开战时的遗物及营地护甲要能抵挡第一轮攻击。
+            if (TurnNumber > 1) ClearArmor(PlayerTeam);
+
             // 回合开始结算：玩家队伍流血
             string bleedText = CombatStatus.TriggerTeamTurnStartBleed(PlayerTeam);
-            if (bleedText != null)
-            {
-                CheckEndConditionRaw();
-            }
+            if (bleedText != null && CheckEndConditionRaw() != null) return;
 
             // 敌人抽取下一意图（玩家回合可见，供玩家规划）
             RevealEnemyIntents();
 
-            int cardsNeededToTarget = GameStartParameters.TargetHandSize - Deck.HandSize;
-            int baseDrawCount = System.Math.Max(GameStartParameters.CardsPerTurn, cardsNeededToTarget);
-            int drawCount = baseDrawCount + PendingBonusDraw;
+            int drawCount = GameStartParameters.CardsPerTurn + PendingBonusDraw;
             PendingBonusDraw = 0;
             Deck.DrawToHand(drawCount, GameStartParameters.MaxHandSize);
             CurrentTurnPhase = TurnPhase.PlayerTurn;
@@ -227,7 +233,13 @@ namespace OneJourney.Core
             Energy = 0;
             CostReductionRemaining = 0;
 
+            Deck.DiscardHand();
             ProcessEnemyTurn();
+        }
+
+        private static void ClearArmor(List<CombatUnit> team)
+        {
+            foreach (var unit in team) unit.Armor = 0;
         }
 
         private static void ProcessEnemyTurn()
@@ -235,6 +247,7 @@ namespace OneJourney.Core
             CurrentTurnPhase = TurnPhase.EnemyTurn;
             RunRecord.Log(RecordCategory.General, "敌方回合开始");
 
+            ClearArmor(EnemyTeam);
             // 敌方回合开始：敌人流血
             string bleedText = CombatStatus.TriggerTeamTurnStartBleed(EnemyTeam);
             if (bleedText != null)
@@ -509,6 +522,7 @@ namespace OneJourney.Core
             Plunder = 0;
             PendingBonusDraw = 0;
             CostReductionRemaining = 0;
+            SharpenReady = false;
             RelicWolfUsedThisCombat = false;
             RelicFlagUsedThisCombat = false;
             PlayerTeam = null;

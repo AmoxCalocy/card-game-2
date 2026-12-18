@@ -108,8 +108,8 @@ namespace OneJourney.Core
             // ===== 3.2 防御卡 (C09–C16) =====
 
             var c09 = Card("C09", "格挡", 1, TargetType.Self, CardRarity.Common,
-                "初始", "获得 5 护甲", "基础防御");
-            c09.Effects.Add(new CardEffect(CardEffectType.GainArmor, 5));
+                "初始", "前排获得 6 护甲", "基础防御");
+            c09.Effects.Add(new CardEffect(CardEffectType.GainArmor, 6));
             Add(c09);
 
             var c10 = Card("C10", "固守", 1, TargetType.Self, CardRarity.Common,
@@ -243,8 +243,9 @@ namespace OneJourney.Core
             // ===== 3.5 后勤卡 (C33–C40) =====
 
             var c33 = Card("C33", "包扎", 1, TargetType.SingleAlly, CardRarity.Common,
-                "初始、草原奖励", "恢复 6 生命", "基础治疗");
+                "初始、草原奖励", "恢复 6 生命，本场战斗耗尽", "基础治疗");
             c33.Effects.Add(new CardEffect(CardEffectType.Heal, 6));
+            c33.Effects.Add(new CardEffect(CardEffectType.Exhaust));
             Add(c33);
 
             var c34 = Card("C34", "净化", 1, TargetType.SingleAlly, CardRarity.Rare,

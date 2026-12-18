@@ -17,10 +17,9 @@ namespace OneJourney.Tests.EditMode
         {
             Assert.AreEqual(4, GameStartParameters.MaxPartySize);
             Assert.AreEqual(3, GameStartParameters.BaseEnergy);
-            Assert.AreEqual(3, GameStartParameters.InitialHandSize);
-            Assert.AreEqual(1, GameStartParameters.CardsPerTurn);
-            Assert.AreEqual(4, GameStartParameters.TargetHandSize);
-            Assert.AreEqual(5, GameStartParameters.MaxHandSize);
+            Assert.AreEqual(36, GameStartParameters.PlayerMaxHp);
+            Assert.AreEqual(4, GameStartParameters.CardsPerTurn);
+            Assert.AreEqual(7, GameStartParameters.MaxHandSize);
             Assert.AreEqual(10, GameStartParameters.MinDeckSize);
             Assert.AreEqual(30, GameStartParameters.MaxDeckSize);
             Assert.AreEqual(14, GameStartParameters.StartFood);

@@ -92,9 +92,13 @@ namespace OneJourney.Tests.EditMode
             }
         }
 
-        [TestCase("EN05", 62)]
+        [TestCase("EN01", 32)]
+        [TestCase("EN02", 26)]
+        [TestCase("EN03", 42)]
+        [TestCase("EN04", 40)]
+        [TestCase("EN05", 66)]
         [TestCase("EN10", 68)]
-        public void BossFactory_UsesReducedMaxHp(string enemyId, int expectedMaxHp)
+        public void CreateById_EnemyHealth_MatchesBalance(string enemyId, int expectedMaxHp)
         {
             var enemy = EnemyUnit.CreateById(enemyId);
 
@@ -119,6 +123,24 @@ namespace OneJourney.Tests.EditMode
             Assert.IsNotNull(defense, enemyId + " 应包含防御意图");
             Assert.AreEqual(intentName, defense.Name);
             Assert.AreEqual(expectedArmor, defense.ArmorGain);
+        }
+
+        [TestCase("EN01", "砍击", 8)]
+        [TestCase("EN01", "勒索", 5)]
+        [TestCase("EN02", "撕咬", 4)]
+        [TestCase("EN02", "飞扑", 8)]
+        [TestCase("EN03", "劈砍", 7)]
+        [TestCase("EN03", "断筋斩", 12)]
+        [TestCase("EN04", "冲撞", 13)]
+        [TestCase("EN04", "践踏", 5)]
+        [TestCase("EN05", "重斩", 15)]
+        [TestCase("EN05", "掠夺突袭", 8)]
+        [TestCase("EN05", "断筋斩", 9)]
+        public void CreateById_PlainsIntent_PreviewsConfiguredDamage(string id, string name, int damage)
+        {
+            var intent = EnemyUnit.CreateById(id).Intents.Find(i => i.Name == name);
+            Assert.AreEqual(damage, intent.Damage);
+            StringAssert.Contains(damage + " 伤害", intent.Describe());
         }
 
         // ---- 意图执行 ----

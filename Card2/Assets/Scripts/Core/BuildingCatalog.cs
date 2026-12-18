@@ -23,19 +23,22 @@ namespace OneJourney.Core
     /// <summary>5 座 MVP 一阶建筑静态目录（配置表 §8）：成本/前置/效果在此集中。</summary>
     public static class BuildingCatalog
     {
+        public const int TentFood = 3;
+        public const int ClinicHealing = 3;
+
         public static readonly BuildingDef[] All =
         {
             new BuildingDef
             {
                 Id = "B01", DisplayName = "储粮帐篷", Type = BuildingType.Camp,
-                CostMaterial = 3,
-                EffectText = "每个区域首次进入营地时，粮食额外 +4"
+                CostMaterial = 2,
+                EffectText = $"建成时粮食 +{TentFood}，每区域首次带帐篷进入营地再 +{TentFood}"
             },
             new BuildingDef
             {
                 Id = "B02", DisplayName = "野战医棚", Type = BuildingType.Camp,
-                CostWealth = 20, CostMaterial = 3,
-                EffectText = "营地提供救治：选择 1 名存活单位移除受伤或 1 层疾病（MVP：移除 1 层疾病）"
+                CostWealth = 15, CostMaterial = 2,
+                EffectText = $"进营地时全队恢复 {ClinicHealing} 生命，可为一人移除 1 层疾病"
             },
             new BuildingDef
             {

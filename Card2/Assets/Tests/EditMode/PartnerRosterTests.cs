@@ -35,7 +35,7 @@ namespace OneJourney.Tests.EditMode
             var p = PartnerRoster.Find("P01");
             Assert.IsNotNull(p);
             Assert.AreEqual("阿德里安", p.Def.DisplayName);
-            Assert.AreEqual(42, p.Def.MaxHp);
+            Assert.AreEqual(30, p.Def.MaxHp);
             Assert.AreEqual(5, p.Def.CommandDamage);
         }
 
@@ -157,12 +157,12 @@ namespace OneJourney.Tests.EditMode
             PartnerRoster.SetActiveTeam(new[] { "P01" });
             var player = CombatUnit.CreatePlayer(45, 6);
             var team = PartnerRoster.BuildCombatTeam(player);
-            team[0].CurrentHp = 30; // team[0] = P01（旅人第二位）
+            team[0].CurrentHp = 20; // team[0] = P01（旅人第二位）
             team[0].Disease = 1;
             team[0].Fatigue = 2;
             PartnerRoster.SyncFromCombat(team);
             var p01 = PartnerRoster.Find("P01");
-            Assert.AreEqual(30, p01.CurrentHp);
+            Assert.AreEqual(20, p01.CurrentHp);
             Assert.AreEqual(1, p01.Disease);
             Assert.AreEqual(2, p01.Fatigue);
         }
@@ -191,7 +191,7 @@ namespace OneJourney.Tests.EditMode
             Assert.AreEqual(0, PartnerRoster.ActiveCount);
             Assert.IsFalse(PartnerRoster.Find("P01").IsRecruited);
             Assert.IsFalse(PartnerRoster.Find("P02").IsRecruited);
-            Assert.AreEqual(42, PartnerRoster.Find("P01").CurrentHp); // reset to max
+            Assert.AreEqual(30, PartnerRoster.Find("P01").CurrentHp); // reset to max
         }
     }
 }

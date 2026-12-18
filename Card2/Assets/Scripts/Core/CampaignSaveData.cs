@@ -40,6 +40,8 @@ namespace OneJourney.Core
         public int Reputation;
         public int Materials;
         public int Risk;
+        // 旧存档缺失该字段时为 0，即按当时疾病修正后的生命上限恢复。
+        public int PlayerMissingHp;
         public int PlayerFatigue;
         public int PlayerDisease;
         public bool AmbushPending;
@@ -67,6 +69,9 @@ namespace OneJourney.Core
     public sealed class CampaignFlagSaveData
     {
         public bool GrasslandBossDefeated;
+        public CampAction UsedCampAction;
+        public bool SharpenPending;
+        public bool EquipPending;
         public bool CampBonusUsedThisRegion;
         public bool EventWealthBonusUsedThisRegion;
         public bool FreeUpgradePending;

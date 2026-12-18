@@ -121,50 +121,50 @@ namespace OneJourney.Core
             }
         }
 
-        /// <summary>路匪（EN01，草原普通）：砍击 6 伤(50)、勒索 4 伤+1 掠夺(30)、架盾 5 甲(20)。</summary>
+        /// <summary>路匪（EN01，草原普通）：砍击 8 伤(50)、勒索 5 伤+1 掠夺(30)、架盾 5 甲(20)。</summary>
         public static EnemyUnit CreateBandit()
         {
-            var e = new EnemyUnit("EN01", "路匪", 28);
-            e.Intents.Add(new EnemyIntentExec("砍击", IntentKind.Attack, 50) { Damage = 6 });
-            e.Intents.Add(new EnemyIntentExec("勒索", IntentKind.Plunder, 30) { Damage = 4, PlunderStacks = 1 });
+            var e = new EnemyUnit("EN01", "路匪", 32);
+            e.Intents.Add(new EnemyIntentExec("砍击", IntentKind.Attack, 50) { Damage = 8 });
+            e.Intents.Add(new EnemyIntentExec("勒索", IntentKind.Plunder, 30) { Damage = 5, PlunderStacks = 1 });
             e.Intents.Add(new EnemyIntentExec("架盾", IntentKind.Defense, 20) { ArmorGain = 5 });
             return e;
         }
 
-        /// <summary>野犬（EN02，草原普通）：撕咬 4 伤(60)、飞扑 6 伤(40)。</summary>
+        /// <summary>野犬（EN02，草原普通）：撕咬 4 伤(60)、飞扑 8 伤(40)。</summary>
         public static EnemyUnit CreateHound()
         {
-            var e = new EnemyUnit("EN02", "野犬", 22);
+            var e = new EnemyUnit("EN02", "野犬", 26);
             e.Intents.Add(new EnemyIntentExec("撕咬", IntentKind.Attack, 60) { Damage = 4 });
-            e.Intents.Add(new EnemyIntentExec("飞扑", IntentKind.Attack, 40) { Damage = 6 });
+            e.Intents.Add(new EnemyIntentExec("飞扑", IntentKind.Attack, 40) { Damage = 8 });
             return e;
         }
 
-        /// <summary>旱地掠手（EN03，草原精英）：劈砍 7 伤(45)、断筋斩 8 伤(35)、架势 5 甲(20)。</summary>
+        /// <summary>旱地掠手（EN03，草原精英）：劈砍 7 伤(45)、断筋斩 12 伤(35)、架势 5 甲(20)。</summary>
         public static EnemyUnit CreateScavenger()
         {
-            var e = new EnemyUnit("EN03", "旱地掠手", 34);
+            var e = new EnemyUnit("EN03", "旱地掠手", 42);
             e.Intents.Add(new EnemyIntentExec("劈砍", IntentKind.Attack, 45) { Damage = 7 });
-            e.Intents.Add(new EnemyIntentExec("断筋斩", IntentKind.Attack, 35) { Damage = 8 });
+            e.Intents.Add(new EnemyIntentExec("断筋斩", IntentKind.Attack, 35) { Damage = 12 });
             e.Intents.Add(new EnemyIntentExec("架势", IntentKind.Defense, 20) { ArmorGain = 5 });
             return e;
         }
 
-        /// <summary>角兽（EN04，草原普通）：冲撞 10 伤(50)、践踏全体 5 伤(30)、蛰伏 5 甲(20)。</summary>
+        /// <summary>角兽（EN04，草原普通）：冲撞 13 伤(50)、践踏全体 5 伤(30)、蛰伏 5 甲(20)。</summary>
         public static EnemyUnit CreateHornBeast()
         {
-            var e = new EnemyUnit("EN04", "角兽", 38);
-            e.Intents.Add(new EnemyIntentExec("冲撞", IntentKind.Attack, 50) { Damage = 10 });
+            var e = new EnemyUnit("EN04", "角兽", 40);
+            e.Intents.Add(new EnemyIntentExec("冲撞", IntentKind.Attack, 50) { Damage = 13 });
             e.Intents.Add(new EnemyIntentExec("践踏", IntentKind.AoeAttack, 30) { Damage = 5 });
             e.Intents.Add(new EnemyIntentExec("蛰伏", IntentKind.Defense, 20) { ArmorGain = 5 });
             return e;
         }
 
-        /// <summary>草原劫首（EN05，草原首领）：62 生命；重斩 10(40)、掠夺突袭 8+1掠夺(30)、断筋斩 9(20)、号令 8 甲(10)。</summary>
+        /// <summary>草原劫首（EN05，草原首领）：66 生命；重斩 15(40)、掠夺突袭 8+1掠夺(30)、断筋斩 9(20)、号令 8 甲(10)。</summary>
         public static EnemyUnit CreatePlainsBoss()
         {
-            var e = new EnemyUnit("EN05", "草原劫首", 62);
-            e.Intents.Add(new EnemyIntentExec("重斩", IntentKind.Attack, 40) { Damage = 10 });
+            var e = new EnemyUnit("EN05", "草原劫首", 66);
+            e.Intents.Add(new EnemyIntentExec("重斩", IntentKind.Attack, 40) { Damage = 15 });
             e.Intents.Add(new EnemyIntentExec("掠夺突袭", IntentKind.Plunder, 30) { Damage = 8, PlunderStacks = 1 });
             e.Intents.Add(new EnemyIntentExec("断筋斩", IntentKind.Attack, 20) { Damage = 9 });
             e.Intents.Add(new EnemyIntentExec("号令", IntentKind.Defense, 10) { ArmorGain = 8 });

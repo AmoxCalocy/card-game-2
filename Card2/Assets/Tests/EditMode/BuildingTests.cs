@@ -66,7 +66,7 @@ namespace OneJourney.Tests.EditMode
 
             StringAssert.Contains("建成", result);
             Assert.IsTrue(RunSession.HasBuilding("B01"));
-            Assert.AreEqual(materialBefore - 3, RunSession.Materials, "建材扣除 3");
+            Assert.AreEqual(materialBefore - 2, RunSession.Materials, "建材扣除 2");
             Assert.Greater(RunSession.Records.Count, recordBefore, "写入结算记录");
             Assert.AreEqual("建筑", RunSession.LastResolution.Value.Source);
         }
@@ -74,7 +74,7 @@ namespace OneJourney.Tests.EditMode
         [Test]
         public void Build_NotEnoughMaterial_BlockedResourcesUnchanged()
         {
-            RunSession.SetMaterialsForTest(2); // B01 需要 3 建材
+            RunSession.SetMaterialsForTest(1); // B01 需要 2 建材
             int materialBefore = RunSession.Materials;
 
             string result = RunSession.TryBuildBuilding("B01");
@@ -87,7 +87,7 @@ namespace OneJourney.Tests.EditMode
         [Test]
         public void Build_NotEnoughWealth_Blocked()
         {
-            RunSession.SetWealthForTest(10); // B02 需要 20 财 + 3 建材
+            RunSession.SetWealthForTest(10); // B02 需要 15 财 + 2 建材
             RunSession.SetMaterialsForTest(10);
 
             string result = RunSession.TryBuildBuilding("B02");
@@ -143,20 +143,21 @@ namespace OneJourney.Tests.EditMode
         // ---- 建筑效果 ----
 
         [Test]
-        public void B01_EnterCamp_FirstTimeGrantsFood4()
+        public void B01_BuildAndFirstEntry_GrantsFoodTwice()
         {
             RunSession.SetMaterialsForTest(10);
             RunSession.TryBuildBuilding("B01");
+            Assert.AreEqual(17, RunSession.Food, "建成时获得 3 粮食");
             int foodBefore = RunSession.Food;
 
             string result = RunSession.EnterCampNode();
 
-            StringAssert.Contains("粮食 +4", result);
-            Assert.AreEqual(foodBefore + 4, RunSession.Food);
+            StringAssert.Contains("粮食 +3", result);
+            Assert.AreEqual(foodBefore + 3, RunSession.Food);
 
             // 同区域第二次进入不再给
             RunSession.EnterCampNode();
-            Assert.AreEqual(foodBefore + 4, RunSession.Food, "每区域首次进入营地才给粮");
+            Assert.AreEqual(foodBefore + 3, RunSession.Food, "每区域首次进入营地才给粮");
         }
 
         [Test]
@@ -186,6 +187,88 @@ namespace OneJourney.Tests.EditMode
             string result = RunSession.CampfireRest("PLAYER");
 
             StringAssert.Contains("没有疲劳", result);
+        }
+
+        [Test]
+        public void CampfireRest_WoundedPartner_HealsOncePerVisit()
+        {
+            PartnerRoster.Recruit("P01");
+            var partner = PartnerRoster.Find("P01");
+            partner.CurrentHp = 10;
+            partner.Fatigue = 2;
+            RunSession.CampfireRest("P01");
+            Assert.AreEqual(19, partner.CurrentHp);
+            Assert.AreEqual(1, partner.Fatigue);
+            RunSession.CampfireRest("P01");
+            Assert.AreEqual(19, partner.CurrentHp);
+            Assert.AreEqual(1, partner.Fatigue);
+        }
+
+        [Test]
+        public void Rest_InvalidOrFullTarget_PreservesActionUntilEffectiveHeal()
+        {
+            RunSession.CampfireRest("P08");
+            RunSession.CampfireRest("PLAYER");
+            Assert.AreEqual(CampAction.None, RunSession.UsedCampAction);
+            var player = CombatUnit.CreatePlayer(GameStartParameters.PlayerMaxHp, GameStartParameters.PlayerCommandDamage);
+            player.TakeTrueDamage(30);
+            RunSession.SyncPlayerFromCombat(new[] { player });
+            RunSession.CampfireRest("PLAYER");
+            Assert.AreEqual(17, RunSession.PlayerHp);
+            Assert.AreEqual(CampAction.Rest, RunSession.UsedCampAction);
+        }
+
+        [Test]
+        public void Supply_AtFoodCap_OnlyActualGainsApplyAndBuildingRemainsAvailable()
+        {
+            RunSession.SetFoodForTest(29);
+            RunSession.SetMaterialsForTest(1);
+            RunSession.UseCampAction(CampAction.Gather);
+            RunSession.UseCampAction(CampAction.Gather);
+            Assert.AreEqual(30, RunSession.Food);
+            Assert.AreEqual(2, RunSession.Materials);
+            RunSession.TryBuildBuilding("B01");
+            Assert.AreEqual(0, RunSession.Materials);
+            Assert.AreEqual(30, RunSession.Food);
+        }
+
+        [Test]
+        public void Clinic_EnteringCamp_HealsLivingMembersWithinEffectiveMaxOnly()
+        {
+            RunSession.SetWealthForTest(15);
+            RunSession.SetMaterialsForTest(2);
+            RunSession.TryBuildBuilding("B02");
+            Assert.AreEqual(0, RunSession.Wealth);
+            Assert.AreEqual(0, RunSession.Materials);
+            var player = CombatUnit.CreatePlayer(GameStartParameters.PlayerMaxHp, GameStartParameters.PlayerCommandDamage);
+            player.TakeTrueDamage(10);
+            RunSession.SyncPlayerFromCombat(new[] { player });
+            PartnerRoster.Recruit("P01");
+            PartnerRoster.Recruit("P02");
+            PartnerRoster.Find("P01").Disease = 1;
+            PartnerRoster.Find("P01").CurrentHp = 25;
+            PartnerRoster.Find("P02").CurrentHp = 0;
+            RunSession.EnterCampNode();
+            Assert.AreEqual(29, RunSession.PlayerHp);
+            Assert.AreEqual(26, PartnerRoster.Find("P01").CurrentHp);
+            Assert.AreEqual(0, PartnerRoster.Find("P02").CurrentHp);
+            Assert.AreEqual(CampAction.None, RunSession.UsedCampAction);
+        }
+
+        [Test]
+        public void CampAction_NextVisit_ResetsChoiceWithoutDuplicatingPreparation()
+        {
+            RunSession.UseCampAction(CampAction.Sharpen);
+            RunSession.EnterCampNode();
+            RunSession.UseCampAction(CampAction.Sharpen);
+            Assert.AreEqual(CampAction.None, RunSession.UsedCampAction);
+            RunSession.UseCampAction(CampAction.Equip);
+            Assert.AreEqual(CampAction.Equip, RunSession.UsedCampAction);
+            Assert.IsTrue(RunSession.SharpenPending && RunSession.EquipPending);
+            RunSession.Reset();
+            RunSession.StartNewGame(42);
+            Assert.IsFalse(RunSession.SharpenPending || RunSession.EquipPending);
+            Assert.AreEqual(CampAction.None, RunSession.UsedCampAction);
         }
 
         [Test]

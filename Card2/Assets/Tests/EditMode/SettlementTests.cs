@@ -126,7 +126,7 @@ namespace OneJourney.Tests.EditMode
             var s = RunSession.LastSettlement;
 
             Assert.IsNotNull(s);
-            StringAssert.Contains("12", s.Resources, "资源含粮食");
+            StringAssert.Contains("15", s.Resources, "包含建成储粮帐篷的 3 粮食");
             StringAssert.Contains("60", s.Resources, "资源含财富");
             Assert.AreEqual(deckCount + " 张", s.Deck, "牌组摘要");
             Assert.AreEqual("1 座", s.Buildings, "建筑摘要");

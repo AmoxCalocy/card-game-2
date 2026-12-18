@@ -553,7 +553,11 @@ namespace OneJourney.Core
         {
             if (RunSession.CurrentState == GameState.Reward)
             {
-                RunSession.CompleteRewardAndReturnToMap(out _);
+                if (!RunSession.CompleteRewardAndReturnToMap(out _))
+                {
+                    _battleView?.ShowRewardPage();
+                    return;
+                }
             }
             else
             {
@@ -575,8 +579,10 @@ namespace OneJourney.Core
 
         private void Refresh()
         {
-            // 战斗刷新不依赖测试 HUD 是否存在。
-            if (_battleView != null && CombatManager.IsActive)
+            // 首领解锁建筑会在生成奖励前触发 Changed。等战役离开 Combat 再构建胜利页。
+            bool settlingVictory = CombatManager.Phase == CombatPhase.Victory
+                && RunSession.CurrentState == GameState.Combat;
+            if (_battleView != null && CombatManager.IsActive && !settlingVictory)
             {
                 _battleView.Refresh();
             }
@@ -678,7 +684,9 @@ namespace OneJourney.Core
                 RegionMap.CurrentNodeIndex,
                 RegionMap.VisitedIndexes,
                 RegionMap.ReachableNext(),
-                BuildResourceLine(),
+                BuildResourceLine() + $"   旅人 {RunSession.PlayerHp}/{RunSession.PlayerMaxHp}"
+                    + (RunSession.SharpenPending ? " · 已打磨" : "")
+                    + (RunSession.EquipPending ? " · 已整备" : ""),
                 BuildMapRiskHint(),
                 OnMapNodeClicked);
             ApplyAccessibilityScope();
@@ -748,7 +756,7 @@ namespace OneJourney.Core
             if (_campFeedbackText != null)
             {
                 _campFeedbackText.text = string.IsNullOrEmpty(result)
-                    ? "左侧查看队伍状态；右侧选择营地服务或建筑入口。"
+                    ? "每次到访可免费行动一次。建造、治疗疾病和查看牌组不消耗行动。"
                     : "最近结算：" + result;
             }
 
@@ -851,18 +859,59 @@ namespace OneJourney.Core
             ApplyAccessibilityScope();
         }
 
+        private void AddCampAction(CampAction action, string title, string detail)
+        {
+            string block = RunSession.CampActionBlockReason(action);
+            string status = RunSession.UsedCampAction == action ? "已选择" : block ?? "免费行动";
+            var entry = MakeCampFacilityButton(title, status + "\n" + detail, block != null,
+                new Color(0.42f, 0.30f, 0.20f));
+            if (block != null) return;
+            entry.GetComponent<Button>().onClick.AddListener(() =>
+            {
+                if (action == CampAction.Rest)
+                {
+                    _campMode = CampPageMode.Rest;
+                    ShowCampPage("");
+                    return;
+                }
+                ConfirmCampAction(action, title, detail);
+            });
+        }
+
+        private void ConfirmCampAction(CampAction action, string title, string detail, string unitId = null)
+        {
+            Action confirm = () =>
+            {
+                _campMode = CampPageMode.None;
+                ShowCampPage(RunSession.UseCampAction(action, unitId));
+            };
+            if (_accessibility != null && _accessibility.RequestConfirmation(title,
+                detail + "\n\n确认后将用掉本次营地唯一的免费行动。仍可建造和使用设施。",
+                "确认行动", confirm)) return;
+            confirm();
+        }
+
         private void RenderCampMainFacilities()
         {
-            bool hasFatigue = RunSession.PlayerFatigue > 0 || AnyCampPartnerWith(p => p.Fatigue > 0);
-            var rest = MakeCampFacilityButton("篝火休整", "选择一名队员移除 1 层疲劳", !hasFatigue,
-                new Color(0.42f, 0.30f, 0.20f));
-            if (hasFatigue) rest.GetComponent<Button>().onClick.AddListener(() => { _campMode = CampPageMode.Rest; ShowCampPage(""); });
+            AddCampAction(CampAction.Rest, "篝火休整",
+                $"一人恢复最大生命的 {GameStartParameters.CampRestPercent}%，移除 1 层疲劳");
+            AddCampAction(CampAction.Sharpen, "打磨武器",
+                $"下场战斗首次普通伤害 +{GameStartParameters.CampSharpenDamage}");
+            AddCampAction(CampAction.Equip, "整备装备",
+                $"下场战斗全队初始护甲 +{GameStartParameters.CampEquipArmor}");
+            AddCampAction(CampAction.Gather, "搜集物资",
+                $"粮食 +{GameStartParameters.CampGatherFood}，建材 +{GameStartParameters.CampGatherMaterials}，不超过上限");
 
             var deck = MakeCampFacilityButton("牌组管理",
                 "查看当前战役牌组 · " + (RunSession.CampaignDeck != null ? RunSession.CampaignDeck.Count : 0) + " 张",
                 RunSession.CampaignDeck == null, new Color(0.25f, 0.34f, 0.48f));
             if (RunSession.CampaignDeck != null)
                 deck.GetComponent<Button>().onClick.AddListener(() => { _campMode = CampPageMode.DeckView; ShowCampPage(""); });
+
+            var leave = MakeCampFacilityButton("离开营地", RunSession.UsedCampAction == CampAction.None
+                ? "尚未行动，离开后本次机会失效" : "返回区域地图，继续旅程", false,
+                new Color(0.42f, 0.24f, 0.22f));
+            leave.GetComponent<Button>().onClick.AddListener(OnCampLeave);
 
             foreach (var building in BuildingCatalog.All)
             {
@@ -887,9 +936,10 @@ namespace OneJourney.Core
                 CampPageMode nextMode = CampPageMode.None;
                 if (building.Id == "B02")
                 {
-                    serviceAvailable = true;
+                    serviceAvailable = RunSession.PlayerDisease > 0 || AnyCampPartnerWith(p => p.Disease > 0);
                     nextMode = CampPageMode.ClinicCamp;
-                    builtDetail = "已建成 · 可使用\n选择一名队员移除 1 层疾病";
+                    builtDetail = $"已建成 · 进营地全队恢复 {BuildingCatalog.ClinicHealing} 生命\n"
+                        + (serviceAvailable ? "选择一名队员移除 1 层疾病" : "暂无患病队员");
                 }
                 else if (building.Id == "B03")
                 {
@@ -922,10 +972,6 @@ namespace OneJourney.Core
                 if (available)
                     relic.GetComponent<Button>().onClick.AddListener(() => { _campMode = CampPageMode.ClinicRelic; ShowCampPage(""); });
             }
-
-            var leave = MakeCampFacilityButton("离开营地", "返回区域地图，继续旅程", false,
-                new Color(0.42f, 0.24f, 0.22f));
-            leave.GetComponent<Button>().onClick.AddListener(OnCampLeave);
         }
 
         private void RenderCampSelectionPrompt()
@@ -947,7 +993,9 @@ namespace OneJourney.Core
                 case CampPageMode.ClinicRelic: return "医师药箱";
                 case CampPageMode.FreeUpgrade: return "铁匠铺 · 免费升级";
                 case CampPageMode.DeckView: return "战役牌组";
-                default: return "设施与建筑";
+                default: return RunSession.UsedCampAction == CampAction.None
+                    ? "免费行动 · 四选一     |     设施与建筑"
+                    : "本次行动已用     |     设施与建筑";
             }
         }
 
@@ -955,7 +1003,7 @@ namespace OneJourney.Core
         {
             switch (_campMode)
             {
-                case CampPageMode.Rest: return "请在左侧队伍中选择有疲劳的成员。";
+                case CampPageMode.Rest: return "请在左侧选择生命未满或有疲劳的存活成员。";
                 case CampPageMode.ClinicCamp: return "请在左侧队伍中选择有疾病的成员。";
                 case CampPageMode.ClinicTown:
                 case CampPageMode.ClinicRelic: return "请在左侧选择队员，并选择移除疲劳或疾病。";
@@ -965,7 +1013,7 @@ namespace OneJourney.Core
 
         private void RenderCampTeamRoster()
         {
-            MakeCampTeamCard("PLAYER", "主角", "上阵 · 指挥核心",
+            MakeCampTeamCard("PLAYER", "旅人", $"主角 · HP {RunSession.PlayerHp}/{RunSession.PlayerMaxHp}",
                 true, RunSession.PlayerFatigue, RunSession.PlayerDisease);
 
             foreach (var partner in PartnerRoster.All)
@@ -989,12 +1037,13 @@ namespace OneJourney.Core
             view.name = "CampDynamic_Team_" + unitId;
             view.SetContent(displayName, detail, alive, fatigue, disease);
 
+            bool canRest = _campMode == CampPageMode.Rest && RunSession.CanRest(unitId);
             bool canFatigue = alive && fatigue > 0
-                && (_campMode == CampPageMode.Rest || _campMode == CampPageMode.ClinicTown || _campMode == CampPageMode.ClinicRelic);
+                && (_campMode == CampPageMode.ClinicTown || _campMode == CampPageMode.ClinicRelic);
             bool canDisease = alive && disease > 0
                 && (_campMode == CampPageMode.ClinicCamp || _campMode == CampPageMode.ClinicTown || _campMode == CampPageMode.ClinicRelic);
 
-            if (canFatigue)
+            if (canRest || canFatigue)
             {
                 string captured = unitId;
                 view.SetPrimaryAction(
@@ -1012,7 +1061,7 @@ namespace OneJourney.Core
 
             if (_campPreferredButton == null)
             {
-                if (canFatigue) _campPreferredButton = view.PrimaryActionButton;
+                if (canRest || canFatigue) _campPreferredButton = view.PrimaryActionButton;
                 else if (canDisease) _campPreferredButton = view.SecondaryActionButton;
             }
         }
@@ -1020,8 +1069,14 @@ namespace OneJourney.Core
         private void CampServiceChosen(string unitId, bool removeDisease)
         {
             string result;
-            if (_campMode == CampPageMode.Rest) result = RunSession.CampfireRest(unitId);
-            else if (_campMode == CampPageMode.ClinicCamp) result = RunSession.CampClinic(unitId);
+            if (_campMode == CampPageMode.Rest)
+            {
+                string name = unitId == "PLAYER" ? "旅人" : PartnerRoster.Find(unitId).Def.DisplayName;
+                ConfirmCampAction(CampAction.Rest, "篝火休整",
+                    $"为{name}恢复最大生命的 {GameStartParameters.CampRestPercent}%（不超过上限），并移除 1 层疲劳。", unitId);
+                return;
+            }
+            if (_campMode == CampPageMode.ClinicCamp) result = RunSession.CampClinic(unitId);
             else if (_campMode == CampPageMode.ClinicRelic) result = RunSession.RelicClinic(unitId, removeDisease);
             else result = RunSession.TownClinic(unitId, removeDisease);
             _campMode = CampPageMode.None;

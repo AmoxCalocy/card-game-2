@@ -129,6 +129,7 @@ namespace OneJourney.Tests.EditMode
             CombatManager.Init(_players, _enemies, _deck);
             int handBefore = CombatManager.Deck.HandSize;
             int discardBefore = CombatManager.Deck.DiscardPileCount;
+            CombatManager.Deck.Hand[0] = "C01";
             CombatResolver.PlayCard(0);
             Assert.AreEqual(handBefore - 1, CombatManager.Deck.HandSize, "手牌应减少 1");
             Assert.AreEqual(discardBefore + 1, CombatManager.Deck.DiscardPileCount, "弃牌堆应增加 1");
@@ -186,7 +187,7 @@ namespace OneJourney.Tests.EditMode
             int idx = CombatManager.Deck.HandSize - 1;
             CombatResolver.PlayCard(idx);
             Assert.AreEqual(0, enemy.Armor, "10护甲→移除5余5→伤害吸收5归零");
-            Assert.AreEqual(28, enemy.CurrentHp, "伤害被剩余护甲全部吸收，HP不变");
+            Assert.AreEqual(enemy.MaxHp, enemy.CurrentHp, "伤害被剩余护甲全部吸收，HP不变");
         }
 
         [Test]
@@ -206,14 +207,14 @@ namespace OneJourney.Tests.EditMode
         // ---- 防御卡 ----
 
         [Test]
-        public void C09_Block_Gains5Armor()
+        public void C09_Block_Gains6Armor()
         {
             CombatManager.Init(_players, _enemies, _deck);
             var player = CombatManager.PlayerTeam[0];
             int before = player.Armor;
             int idx = CombatManager.Deck.Hand.IndexOf("C09");
             CombatResolver.PlayCard(idx);
-            Assert.AreEqual(before + 5, player.Armor, "应获得 5 护甲");
+            Assert.AreEqual(before + 6, player.Armor, "应获得 6 护甲");
         }
 
         [Test]
@@ -285,7 +286,7 @@ namespace OneJourney.Tests.EditMode
         // ---- 后勤卡 ----
 
         [Test]
-        public void C33_Bandage_Heals()
+        public void C33_Bandage_HealsAndExhausts()
         {
             CombatManager.Init(_players, _enemies, _deck);
             var ally = CombatManager.PlayerTeam[1];
@@ -294,6 +295,8 @@ namespace OneJourney.Tests.EditMode
             int idx = CombatManager.Deck.HandSize - 1;
             CombatResolver.PlayCard(idx, ally);
             Assert.AreEqual(36, ally.CurrentHp, "应恢复 6 生命");
+            CollectionAssert.Contains(CombatManager.Deck.ExhaustZone, "C33");
+            CollectionAssert.DoesNotContain(CombatManager.Deck.DiscardPile, "C33");
         }
 
         [Test]
@@ -451,12 +454,40 @@ namespace OneJourney.Tests.EditMode
         public void C18_Plan_Draws2ThenDiscards1()
         {
             CombatManager.Init(_players, _enemies, _deck);
-            int handBefore = CombatManager.Deck.HandSize;
             CombatManager.Deck.Hand.Add("C18");
+            int handBefore = CombatManager.Deck.HandSize;
             int idx = CombatManager.Deck.HandSize - 1;
             CombatResolver.PlayCard(idx);
             // 打出 C18（1 张入弃牌堆），抽 2 弃 1 → 净 +0
             Assert.AreEqual(handBefore, CombatManager.Deck.HandSize, "净手牌数应不变");
+        }
+
+        [Test]
+        public void EndPlayerTurn_UnplayedBandage_IsDiscardedForReuse()
+        {
+            CombatManager.Init(_players, _enemies, _deck);
+            CombatManager.Deck.Hand[0] = "C33";
+            CombatManager.EndPlayerTurn();
+            CollectionAssert.Contains(CombatManager.Deck.DiscardPile, "C33");
+            CollectionAssert.DoesNotContain(CombatManager.Deck.ExhaustZone, "C33");
+        }
+
+        [Test]
+        public void PlayCard_DrawThenDiscardAtLimit_ReportsActualDrawAndKeepsNextCard()
+        {
+            CombatManager.Init(_players, _enemies, _deck);
+            var deck = CombatManager.Deck;
+            deck.DrawToHand(3, GameStartParameters.MaxHandSize);
+            deck.Hand[0] = "C18";
+            int before = deck.DrawPileCount;
+            string result = CombatResolver.PlayCard(0);
+            Assert.AreEqual(6, deck.HandSize);
+            Assert.AreEqual(before - 1, deck.DrawPileCount);
+            StringAssert.Contains("少抽 1 张", result);
+            Assert.AreEqual(1, deck.BlockedDrawCount);
+            deck.Hand[0] = "C09";
+            CombatResolver.PlayCard(0);
+            Assert.AreEqual(0, deck.BlockedDrawCount);
         }
 
         // ---- 起始牌组测试 ----

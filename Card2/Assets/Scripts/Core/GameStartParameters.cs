@@ -7,12 +7,12 @@ namespace OneJourney.Core
     public static class GameStartParameters
     {
         // 队伍与战斗（配置表 §2.1）
+        public const int PlayerMaxHp = 36;
+        public const int PlayerCommandDamage = 6;
         public const int MaxPartySize = 4; // 主角 + 最多 3 名上阵伙伴
         public const int BaseEnergy = 3;
-        public const int InitialHandSize = 3;
-        public const int CardsPerTurn = 1; // 回合开始基础抽牌下限
-        public const int TargetHandSize = 4; // 回合开始补牌目标
-        public const int MaxHandSize = 5;
+        public const int CardsPerTurn = 4;
+        public const int MaxHandSize = 7;
         public const int MinDeckSize = 10;
         public const int MaxDeckSize = 30;
 
@@ -41,6 +41,13 @@ namespace OneJourney.Core
         public const int ForestMoveRisk = 2; // 密林每次移动风险 +2
         public const int EliteMoveRiskExtra = 1; // 进入精英节点额外风险 +1
         public const int CampRiskReduction = 2; // 营地节点结算后风险 -2（A2-21 使用）
+
+        // 每次进入营地可选择一项免费行动。
+        public const int CampRestPercent = 30;
+        public const int CampSharpenDamage = 6;
+        public const int CampEquipArmor = 4;
+        public const int CampGatherFood = 3;
+        public const int CampGatherMaterials = 1;
 
         // 垂直切片目标：击败密林首领（配置表 §5）
         public const string VerticalSliceBossEnemyId = "EN10";

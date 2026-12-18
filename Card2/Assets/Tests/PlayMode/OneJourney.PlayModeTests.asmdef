@@ -1,0 +1,11 @@
+{
+    "name": "OneJourney.PlayModeTests",
+    "rootNamespace": "OneJourney.Tests.PlayMode",
+    "references": [
+        "OneJourney.Core",
+        "Unity.TextMeshPro"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ]
+}

@@ -161,6 +161,115 @@ namespace OneJourney.Tests.EditMode
         }
 
         [Test]
+        public void CombatVictory_ReloadThenAmbush_KeepsTravellerHealth()
+        {
+            int index = FindReachable(NodeType.Combat);
+            RunSession.TryMoveToNode(index);
+            Assert.IsTrue(RunSession.StartNodeCombat(RegionMap.Nodes[index]));
+            var player = CombatManager.PlayerCharacter();
+            player.TakeTrueDamage(19);
+            CombatStatus.AddDisease(player, 1);
+            CombatStatus.AddFatigue(player, 2);
+            foreach (var enemy in CombatManager.EnemyTeam) enemy.TakeTrueDamage(enemy.CurrentHp);
+            CombatManager.CheckEndCondition();
+            RewardResolver.SkipReward();
+            Assert.IsTrue(RunSession.CompleteRewardAndReturnToMap(out string saved), saved);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out string loaded), loaded);
+            RunSession.TryMoveToNode(RegionMap.ReachableNext()[0]);
+            Assert.IsTrue(RunSession.StartAmbushCombat());
+            var restored = CombatManager.PlayerCharacter();
+            Assert.AreEqual(17, restored.CurrentHp);
+            Assert.AreEqual(32, restored.EffectiveMaxHp);
+            Assert.AreEqual(2, restored.Fatigue);
+        }
+
+        [Test]
+        public void Victory_FallenFrontliner_SavesTravellerAndDoesNotRevivePartner()
+        {
+            int index = FindReachable(NodeType.Combat);
+            RunSession.TryMoveToNode(index);
+            Assert.IsTrue(RunSession.StartNodeCombat(RegionMap.Nodes[index]));
+            CombatManager.PlayerTeam[0].TakeTrueDamage(100);
+            CombatManager.PlayerCharacter().TakeTrueDamage(9);
+            foreach (var enemy in CombatManager.EnemyTeam) enemy.TakeTrueDamage(enemy.CurrentHp);
+            CombatManager.CheckEndCondition();
+            RewardResolver.SkipReward();
+            Assert.IsTrue(RunSession.CompleteRewardAndReturnToMap(out string saved), saved);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out string loaded), loaded);
+            Assert.AreEqual(GameState.Map, RunSession.CurrentState);
+            Assert.AreEqual(27, RunSession.PlayerHp);
+            RunSession.TryMoveToNode(RegionMap.ReachableNext()[0]);
+            Assert.IsTrue(RunSession.StartAmbushCombat());
+            Assert.IsFalse(PartnerRoster.Find("P01").IsAlive);
+            Assert.AreEqual(1, CombatManager.PlayerTeam.Count);
+        }
+
+        [Test]
+        public void CampPreparation_ContinueAndReenterCombat_AppliesOnce()
+        {
+            int index = FindReachable(NodeType.Camp);
+            RunSession.TryMoveToNode(index);
+            Assert.IsTrue(GameFlow.TryTransition(GameState.Camp, "进入营地"));
+            RunSession.EnterCampNode();
+            RunSession.UseCampAction(CampAction.Sharpen);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out string message), message);
+            Assert.AreEqual(CampAction.Sharpen, RunSession.UsedCampAction);
+            RunSession.UseCampAction(CampAction.Gather);
+            Assert.AreEqual(0, RunSession.Materials);
+            Assert.IsTrue(GameFlow.TryTransition(GameState.Map, "离开营地"));
+            RunSession.TryMoveToNode(RegionMap.ReachableNext()[0]);
+            Assert.IsTrue(RunSession.StartAmbushCombat());
+            var enemy = CombatManager.EnemyTeam[0];
+            CombatResolver.ApplyDamage(CombatManager.PlayerTeam[0], 1, false);
+            CombatResolver.ApplyDamage(enemy, 6);
+            Assert.AreEqual(enemy.MaxHp - 12, enemy.CurrentHp);
+            CombatResolver.ApplyDamage(enemy, 6);
+            Assert.AreEqual(enemy.MaxHp - 18, enemy.CurrentHp);
+            Assert.IsFalse(RunSession.SharpenPending);
+        }
+
+        [Test]
+        public void PrepareArmor_NextBattleOnly_StacksWithRelicForWholeTeam()
+        {
+            RunSession.TryMoveToNode(FindReachable(NodeType.Camp));
+            GameFlow.TryTransition(GameState.Camp, "进入营地");
+            RunSession.EnterCampNode();
+            RunSession.UseCampAction(CampAction.Equip);
+            RunSession.AddRelicForTest("R03");
+            GameFlow.TryTransition(GameState.Map, "离开营地");
+            RunSession.TryMoveToNode(RegionMap.ReachableNext()[0]);
+            Assert.IsTrue(RunSession.StartAmbushCombat());
+            foreach (var member in CombatManager.PlayerTeam) Assert.AreEqual(7, member.Armor);
+            Assert.IsFalse(RunSession.EquipPending);
+            CombatManager.End();
+            CombatManager.Init(new[] { CombatUnit.CreatePlayer(GameStartParameters.PlayerMaxHp, GameStartParameters.PlayerCommandDamage) },
+                new[] { EnemyUnit.CreateBandit() }, GameStartParameters.StartingDeck);
+            Assert.AreEqual(3, CombatManager.PlayerTeam[0].Armor);
+        }
+
+        [Test]
+        public void CampCheckpoint_ClinicHealingAndAction_DoNotRepeatOnContinue()
+        {
+            var player = CombatUnit.CreatePlayer(GameStartParameters.PlayerMaxHp, GameStartParameters.PlayerCommandDamage);
+            player.TakeTrueDamage(15);
+            RunSession.SyncPlayerFromCombat(new[] { player });
+            RunSession.BuiltBuildings.Add("B02");
+            RunSession.TryMoveToNode(FindReachable(NodeType.Camp));
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out string resumed), resumed);
+            Assert.AreEqual(24, RunSession.PlayerHp);
+            RunSession.UseCampAction(CampAction.Gather);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out string reloaded), reloaded);
+            Assert.AreEqual(24, RunSession.PlayerHp);
+            RunSession.UseCampAction(CampAction.Gather);
+            Assert.AreEqual(1, RunSession.Materials);
+        }
+
+        [Test]
         public void CampOperation_AutosavesChangedStatus()
         {
             int nodeIndex = FindReachable(NodeType.Camp);
@@ -253,6 +362,32 @@ namespace OneJourney.Tests.EditMode
             Assert.IsFalse(RunSession.TryContinue(out string message));
             StringAssert.Contains("缺少关键字段", message);
             Assert.AreEqual(GameState.MainMenu, RunSession.CurrentState);
+        }
+
+        [Test]
+        public void TryContinue_VersionOneHealth_ScalesOnceAndKeepsInjuries()
+        {
+            var player = CombatUnit.CreatePlayer(GameStartParameters.PlayerMaxHp, 6);
+            player.TakeTrueDamage(10);
+            RunSession.SyncPlayerFromCombat(new[] { player });
+            var partner = PartnerRoster.Find("P01");
+            partner.Disease = 1;
+            partner.CurrentHp = 19;
+            Assert.IsTrue(CampaignSaveService.TrySave(SaveCheckpointKind.Map, out string message), message);
+
+            // 两版载荷字段一致，模拟旧档旅人 35/45、阿德里安 19/38。
+            string path = CampaignSaveService.PrimaryPath;
+            string json = File.ReadAllText(path);
+            File.WriteAllText(path, json.Replace("\"SchemaVersion\": 2", "\"SchemaVersion\": 1"));
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out message), message);
+            Assert.AreEqual(28, RunSession.PlayerHp);
+            Assert.AreEqual(13, PartnerRoster.Find("P01").CurrentHp);
+            Assert.IsTrue(CampaignSaveService.TrySave(SaveCheckpointKind.Map, out message), message);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out message), message);
+            Assert.AreEqual(28, RunSession.PlayerHp);
+            Assert.AreEqual(13, PartnerRoster.Find("P01").CurrentHp);
         }
 
         [Test]

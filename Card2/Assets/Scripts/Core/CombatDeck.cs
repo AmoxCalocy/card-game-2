@@ -18,6 +18,13 @@ namespace OneJourney.Core
         public int HandSize => Hand.Count;
         public int ExhaustedCount => ExhaustZone.Count;
 
+        public int BlockedDrawCount { get; private set; }
+
+        public void ClearDrawNotice()
+        {
+            BlockedDrawCount = 0;
+        }
+
         private GameRandom _rng;
 
         /// <summary>
@@ -29,6 +36,7 @@ namespace OneJourney.Core
             Hand.Clear();
             DiscardPile.Clear();
             ExhaustZone.Clear();
+            ClearDrawNotice();
 
             _rng = rng;
             DrawPile.AddRange(cardIds);
@@ -37,25 +45,24 @@ namespace OneJourney.Core
 
         /// <summary>
         /// 从抽牌堆抽牌到手牌。抽牌堆空时自动弃牌堆洗回。
-        /// 两堆皆空时停止抽取。受手牌上限限制（超出直接进入弃牌堆）。
+        /// 两堆皆空或手牌已满时停止抽取，未抽的牌留在原牌堆。
         /// </summary>
         public int DrawToHand(int count, int maxHandSize)
         {
+            ClearDrawNotice();
             int drawn = 0;
             for (int i = 0; i < count; i++)
             {
+                if (DrawPile.Count == 0 && DiscardPile.Count == 0) break;
                 if (Hand.Count >= maxHandSize)
                 {
+                    BlockedDrawCount = System.Math.Min(count - drawn, DrawPile.Count + DiscardPile.Count);
+                    RunRecord.Log(RecordCategory.Draw, $"手牌已满（上限 {maxHandSize} 张），少抽 {BlockedDrawCount} 张");
                     break;
                 }
 
                 if (DrawPile.Count == 0)
                 {
-                    if (DiscardPile.Count == 0)
-                    {
-                        break; // 两堆皆空，停止
-                    }
-
                     DrawPile.AddRange(DiscardPile);
                     DiscardPile.Clear();
                     _rng.Shuffle(DrawPile);
@@ -65,18 +72,9 @@ namespace OneJourney.Core
                 string cardId = DrawPile[DrawPile.Count - 1];
                 DrawPile.RemoveAt(DrawPile.Count - 1);
 
-                if (Hand.Count < maxHandSize)
-                {
-                    Hand.Add(cardId);
-                    RunRecord.Log(RecordCategory.Draw, "抽到 " + cardId);
-                    drawn++;
-                }
-                else
-                {
-                    // 超出手牌上限，直接进入弃牌堆
-                    DiscardPile.Add(cardId);
-                    RunRecord.Log(RecordCategory.Draw, "手牌已满，" + cardId + " 直接进入弃牌堆");
-                }
+                Hand.Add(cardId);
+                RunRecord.Log(RecordCategory.Draw, "抽到 " + cardId);
+                drawn++;
             }
 
             return drawn;
@@ -119,7 +117,7 @@ namespace OneJourney.Core
         /// <summary>创建深拷贝（用于快照/验证）。</summary>
         public CombatDeck Clone()
         {
-            var clone = new CombatDeck();
+            var clone = new CombatDeck { BlockedDrawCount = BlockedDrawCount };
             clone.DrawPile.AddRange(DrawPile);
             clone.Hand.AddRange(Hand);
             clone.DiscardPile.AddRange(DiscardPile);

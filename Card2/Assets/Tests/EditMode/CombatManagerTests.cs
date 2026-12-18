@@ -175,36 +175,64 @@ namespace OneJourney.Tests.EditMode
             Assert.AreEqual(1, CombatManager.TurnNumber);
             Assert.AreEqual(CombatManager.MaxEnergy, CombatManager.Energy);
             Assert.AreEqual(TurnPhase.PlayerTurn, CombatManager.CurrentTurnPhase);
-            Assert.AreEqual(GameStartParameters.TargetHandSize, CombatManager.Deck.HandSize,
-                "初始 3 张加第 1 回合补牌后应有 4 张手牌");
+            Assert.AreEqual(4, CombatManager.Deck.HandSize);
+            Assert.AreEqual(6, CombatManager.Deck.DrawPileCount);
         }
 
-        [Test]
-        public void BeginPlayerTurn_HandBelowTarget_RefillsToFour()
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(4)]
+        public void EndPlayerTurn_UnplayedCards_DiscardBeforeDrawingFour(int remaining)
         {
             CombatManager.Init(_players, _enemies, _deck);
-            while (CombatManager.Deck.HandSize > 1)
-            {
-                CombatManager.Deck.DiscardFromHand(CombatManager.Deck.Hand[0]);
-            }
+            var deck = CombatManager.Deck;
+            var opening = new List<string>(deck.Hand);
+            while (deck.HandSize > remaining) deck.DiscardFromHand(deck.Hand[0]);
 
             CombatManager.EndPlayerTurn();
 
-            Assert.AreEqual(GameStartParameters.TargetHandSize, CombatManager.Deck.HandSize,
-                "手牌少于 4 张时，新回合应补至 4 张");
+            CollectionAssert.AreEquivalent(opening, deck.DiscardPile);
+            Assert.AreEqual(2, deck.DrawPileCount);
+            Assert.AreEqual(4, deck.HandSize);
+        }
+
+        [TestCase(1, 5)]
+        [TestCase(3, 7)]
+        [TestCase(5, 7)]
+        public void BeginPlayerTurn_BonusDraw_CapsAtSevenForOneTurn(int bonus, int expected)
+        {
+            CombatManager.Init(_players, _enemies, _deck);
+            CombatManager.PendingBonusDraw = bonus;
+            CombatManager.EndPlayerTurn();
+            var deck = CombatManager.Deck;
+            Assert.AreEqual(expected, deck.HandSize);
+            Assert.AreEqual(10 - expected, deck.DrawPileCount + deck.DiscardPileCount);
+            Assert.AreEqual(0, CombatManager.PendingBonusDraw);
+            CombatManager.EndPlayerTurn();
+            Assert.AreEqual(4, deck.HandSize);
         }
 
         [Test]
-        public void BeginPlayerTurn_HandAtTarget_DrawsAtLeastOne()
+        public void EndPlayerTurn_ArmorProtectsDuringAttack_ExpiresAtOwnersNextTurn()
         {
-            CombatManager.Init(_players, _enemies, _deck);
-            Assert.AreEqual(GameStartParameters.TargetHandSize, CombatManager.Deck.HandSize);
-
+            CombatManager.Init(_players, new[] { EnemyUnit.CreateBandit() }, _deck);
+            var enemy = (EnemyUnit)CombatManager.EnemyTeam[0];
+            var front = CombatManager.PlayerTeam[0];
+            int hp = front.CurrentHp;
+            front.AddArmor(10);
+            CombatManager.PlayerTeam[1].AddArmor(4);
+            enemy.CurrentIntent = enemy.Intents.Find(i => i.Kind == IntentKind.Attack);
             CombatManager.EndPlayerTurn();
+            Assert.AreEqual(hp, front.CurrentHp);
+            Assert.AreEqual(0, front.Armor);
+            Assert.AreEqual(0, CombatManager.PlayerTeam[1].Armor);
 
-            Assert.AreEqual(GameStartParameters.TargetHandSize + GameStartParameters.CardsPerTurn,
-                CombatManager.Deck.HandSize, "已有 4 张手牌时，新回合仍应基础抽 1 张");
-            Assert.AreEqual(GameStartParameters.MaxHandSize, CombatManager.Deck.HandSize);
+            enemy.CurrentIntent = enemy.Intents.Find(i => i.Kind == IntentKind.Defense);
+            CombatManager.EndPlayerTurn();
+            Assert.AreEqual(5, enemy.Armor);
+            enemy.CurrentIntent = enemy.Intents.Find(i => i.Kind == IntentKind.Attack);
+            CombatManager.EndPlayerTurn();
+            Assert.AreEqual(0, enemy.Armor);
         }
 
         [Test]
