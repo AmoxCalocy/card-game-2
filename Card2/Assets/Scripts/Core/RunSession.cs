@@ -63,6 +63,12 @@ namespace OneJourney.Core
         public static int Materials { get; private set; }
         public static int Risk { get; private set; }              // 当前区域风险 0-10
         public static int PlayerHp { get; private set; }
+        public static string NewPartnerId { get; private set; }
+
+        public static void AcknowledgeNewPartner()
+        {
+            NewPartnerId = null;
+        }
         public static int PlayerMaxHp => GameStartParameters.PlayerMaxHp - PlayerDisease * CombatStatus.DiseaseMaxHpPenalty;
         public static CampAction UsedCampAction { get; private set; }
         public static bool SharpenPending { get; private set; }
@@ -155,6 +161,7 @@ namespace OneJourney.Core
             RunRecord.Clear();
             RecordsList.Clear();
             InitCampaignResources();
+            PartnerRoster.InitializeStartingTeam();
             GrasslandBossDefeated = false; // 新局首领击败标记清零（测试入口间保留的进度在新局不继承）
             Relics.Clear(); // 新局遗物清零（测试入口间保留的遗物在新局不继承）
             EventFlags.Clear();
@@ -192,6 +199,7 @@ namespace OneJourney.Core
             RunRecord.Clear();
             RecordsList.Clear();
             InitCampaignResources();
+            if (page == GameState.Map || page == GameState.Camp) PartnerRoster.InitializeStartingTeam();
             RecordResolution("测试入口", "直接进入" + DisplayName(page), "随机种子 " + Seed);
 
             if (page == GameState.Combat)
@@ -200,6 +208,7 @@ namespace OneJourney.Core
             }
             else if (page == GameState.Map)
             {
+                if (CampaignDeck == null) CampaignDeck = new CampaignDeck(GameStartParameters.StartingDeck);
                 RegionMap.Generate(ContentRegion.Plains, Random);
                 RecordResolution("地图初始化", "草原地图已生成", RegionMap.Nodes.Count + " 个节点 / 4 层");
             }
@@ -267,7 +276,7 @@ namespace OneJourney.Core
 
         private static void InitTestCombat()
         {
-            PartnerRoster.InitTestRoster();
+            PartnerRoster.InitializeStartingTeam();
             var player = CreateCampaignPlayer();
             var team = PartnerRoster.BuildCombatTeam(player);
 
@@ -346,6 +355,7 @@ namespace OneJourney.Core
             PlayerDisease = 0;
             PlayerHp = PlayerMaxHp;
             UsedCampAction = CampAction.None;
+            NewPartnerId = null;
             SharpenPending = false;
             EquipPending = false;
             AmbushPending = false;
@@ -383,6 +393,7 @@ namespace OneJourney.Core
             PlayerDisease = 0;
             PlayerHp = PlayerMaxHp;
             UsedCampAction = CampAction.None;
+            NewPartnerId = null;
             SharpenPending = false;
             EquipPending = false;
             AmbushPending = false;
@@ -429,6 +440,39 @@ namespace OneJourney.Core
             PendingEventOptionIndex = -1;
             RunRecord.Log(RecordCategory.EventChoice, "进入事件 " + evt.DisplayName + "（" + evt.Id + "）");
             return true;
+        }
+
+        private const int RepeatRecruitLoyalty = 10;
+
+        private static void ApplyRecruitment(string id, int startingLoyalty, List<string> effects)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            var p = PartnerRoster.Find(id);
+            if (p == null) return;
+
+            if (PartnerRoster.Recruit(id))
+            {
+                NewPartnerId = id;
+                if (startingLoyalty >= 0) p.Loyalty = startingLoyalty;
+                effects.Add("招募 " + p.Def.DisplayName);
+            }
+            else
+            {
+                p.Loyalty = System.Math.Min(100, p.Loyalty + RepeatRecruitLoyalty);
+                effects.Add($"{p.Def.DisplayName} 忠诚度 +{RepeatRecruitLoyalty}（当前 {p.Loyalty}）");
+            }
+        }
+
+        internal static string EventResultPreview(EventOptionDef option)
+        {
+            string result = string.IsNullOrEmpty(option.ResultText) ? "继续事件" : option.ResultText;
+            string id = option.RecruitPartnerId ?? option.VictoryBonusPartnerId;
+            if (string.IsNullOrEmpty(id)) return result;
+            var p = PartnerRoster.Find(id);
+            if (p == null || !p.IsRecruited) return result;
+            string recruit = $"招募{p.Def.DisplayName}（{p.Def.Id}）";
+            if (option.RecruitLoyalty >= 0) recruit += $"，忠诚度 {option.RecruitLoyalty}";
+            return result.Replace(recruit, $"{p.Def.DisplayName} 忠诚度 +{RepeatRecruitLoyalty}");
         }
 
         /// <summary>当前事件选项是否可选中（条件检查，返回 null 表示可选中，否则返回原因）。</summary>
@@ -703,23 +747,7 @@ namespace OneJourney.Core
                 effects.Add("获得遗物 " + opt.VictoryBonusRelicId);
             }
 
-            if (!string.IsNullOrEmpty(opt.VictoryBonusPartnerId))
-            {
-                var p = PartnerRoster.Find(opt.VictoryBonusPartnerId);
-                if (p != null)
-                {
-                    if (p.IsRecruited)
-                    {
-                        p.Loyalty = System.Math.Min(100, p.Loyalty + 10);
-                        effects.Add(p.Def.DisplayName + " 忠诚度 +10");
-                    }
-                    else
-                    {
-                        PartnerRoster.Recruit(opt.VictoryBonusPartnerId);
-                        effects.Add("招募 " + p.Def.DisplayName);
-                    }
-                }
-            }
+            ApplyRecruitment(opt.VictoryBonusPartnerId, -1, effects);
 
             if (!string.IsNullOrEmpty(CurrentEvent.Id) && !EventFlags.Contains(CurrentEvent.Id))
                 EventFlags.Add(CurrentEvent.Id);
@@ -1005,17 +1033,19 @@ namespace OneJourney.Core
 
         /// <summary>R04 医师药箱：每区域首次进营地时选择 1 名存活单位移除 1 层疾病或疲劳。</summary>
         public static bool RelicClinicAvailable => HasRelic("R04") && !_relicClinicUsedThisRegion;
+        internal static bool CanUseRelicClinic => RelicClinicAvailable && HasStatusTarget(true);
+        internal static bool RelicCampFoodUsed => _relicCampFoodUsedThisRegion;
+        internal static bool RelicEventWealthUsed => _relicEventWealthUsedThisRegion;
 
         public static string RelicClinic(string unitId, bool removeDisease)
         {
             if (!RelicClinicAvailable) return "医师药箱本区域已使用";
-            _relicClinicUsedThisRegion = true;
-            string result = BuildingStatusService(unitId, removeDisease, "医师药箱");
+            string result = BuildingStatusService(unitId, removeDisease, "医师药箱", true);
             LastCampResult = "医师药箱：" + result;
             return LastCampResult;
         }
 
-        private static string BuildingStatusService(string unitId, bool removeDisease, string source)
+        private static string BuildingStatusService(string unitId, bool removeDisease, string source, bool useRelic = false)
         {
             string name = UnitDisplayName(unitId);
             if (name == null) return "该单位不可用";
@@ -1049,6 +1079,7 @@ namespace OneJourney.Core
 
             string result = name + " 移除 1 层" + (removeDisease ? "疾病" : "疲劳");
             LastCampResult = result;
+            if (useRelic) _relicClinicUsedThisRegion = true;
             RecordResolution("建筑", source, result);
             CampaignSaveService.TryAutosave(SaveCheckpointKind.Camp, out _);
             return result;
@@ -1181,25 +1212,7 @@ namespace OneJourney.Core
             if (opt.MaterialDelta != 0) { Materials = Clamp(Materials + opt.MaterialDelta, 0, GameStartParameters.MaxBuildingMaterials); effects.Add("建材 " + Signed(opt.MaterialDelta) + "（当前 " + Materials + "）"); }
             if (opt.RiskDelta != 0) { Risk = Clamp(Risk + opt.RiskDelta, 0, GameStartParameters.RiskThreshold); effects.Add("风险 " + Signed(opt.RiskDelta) + "（当前 " + Risk + "）"); }
 
-            if (!string.IsNullOrEmpty(opt.RecruitPartnerId))
-            {
-                var p = PartnerRoster.Find(opt.RecruitPartnerId);
-                if (p != null)
-                {
-                    if (p.IsRecruited)
-                    {
-                        // 已招募：忠诚度 +10（配置表 §6 通用规则）
-                        p.Loyalty = System.Math.Min(100, p.Loyalty + 10);
-                        effects.Add(p.Def.DisplayName + " 忠诚度 +10（当前 " + p.Loyalty + "）");
-                    }
-                    else
-                    {
-                        PartnerRoster.Recruit(opt.RecruitPartnerId);
-                        if (opt.RecruitLoyalty >= 0) p.Loyalty = opt.RecruitLoyalty;
-                        effects.Add("招募 " + p.Def.DisplayName);
-                    }
-                }
-            }
+            ApplyRecruitment(opt.RecruitPartnerId, opt.RecruitLoyalty, effects);
 
             if (!string.IsNullOrEmpty(opt.GrantCardId))
             {
@@ -1537,18 +1550,38 @@ namespace OneJourney.Core
             return result;
         }
 
+        public static bool CanEditFormation =>
+            (CurrentState == GameState.Map || CurrentState == GameState.Camp)
+            && !CombatManager.IsActive && CurrentEvent == null && !RewardResolver.HasPendingRewards;
+
+        public static bool TryApplyFormation(IReadOnlyList<string> orderedIds, out string message)
+        {
+            if (!CanEditFormation)
+            {
+                message = "请在地图或营地调整队伍";
+                return false;
+            }
+
+            var original = PartnerRoster.FormationIds();
+            message = PartnerRoster.SetFormation(orderedIds);
+            if (message != null) return false;
+
+            var checkpoint = CurrentState == GameState.Camp ? SaveCheckpointKind.Camp : SaveCheckpointKind.Map;
+            // 测试入口没有真实地图节点时只修改本次测试队伍。
+            if (CampaignSaveService.AutosaveEnabled && RegionMap.IsGenerated && CampaignDeck != null &&
+                !CampaignSaveService.TryAutosave(checkpoint, out message))
+            {
+                PartnerRoster.SetFormation(original);
+                return false;
+            }
+
+            message = "队伍已调整";
+            RecordResolution("队伍", "确认编成", string.Join(" / ", orderedIds));
+            return true;
+        }
+
         private static List<CombatUnit> BuildCampaignTeam()
         {
-            // 首次参战沿用默认前排。不能清空后备、重置已受伤伙伴或复活阵亡者。
-            if (PartnerRoster.ActiveCount == 0)
-            {
-                var front = PartnerRoster.Find("P01");
-                if (front.IsAlive)
-                {
-                    if (!front.IsRecruited) PartnerRoster.Recruit(front.Def.Id);
-                    PartnerRoster.SetActiveTeam(new[] { front.Def.Id });
-                }
-            }
             return PartnerRoster.BuildCombatTeam(CreateCampaignPlayer());
         }
 
@@ -1764,6 +1797,7 @@ namespace OneJourney.Core
                 },
                 Partners = PartnerRoster.CaptureSaveData(),
                 ActivePartnerIds = PartnerRoster.CaptureActivePartnerIds(),
+                PlayerPosition = PartnerRoster.PlayerPosition,
                 RelicIds = relicIds,
                 BuildingIds = buildingIds,
                 EventFlags = eventFlags,
@@ -1808,7 +1842,7 @@ namespace OneJourney.Core
 
             CampaignDeck = new CampaignDeck(data.Deck.Cards);
             foreach (string id in data.Deck.UpgradedCardIds) CampaignDeck.UpgradedCards.Add(id);
-            PartnerRoster.RestoreSaveData(data.Partners, data.ActivePartnerIds);
+            PartnerRoster.RestoreSaveData(data.Partners, data.ActivePartnerIds, data.PlayerPosition);
             Relics.AddRange(data.RelicIds);
             BuiltBuildings.AddRange(data.BuildingIds);
             EventFlags.AddRange(data.EventFlags);
@@ -1860,6 +1894,7 @@ namespace OneJourney.Core
             PlayerDisease = 0;
             PlayerHp = PlayerMaxHp;
             UsedCampAction = CampAction.None;
+            NewPartnerId = null;
             SharpenPending = false;
             EquipPending = false;
             AmbushPending = false;

@@ -20,6 +20,7 @@ namespace OneJourney.Core
 
         private static string _storageDirectoryOverride;
         private static bool _autosaveEnabled;
+        internal static bool AutosaveEnabled => _autosaveEnabled;
 
         public static bool HasValidSave { get; private set; }
         public static string StatusMessage { get; private set; } = "尚未检查存档";
@@ -393,6 +394,8 @@ namespace OneJourney.Core
             if (!ValidateResources(data.Resources, out issue)) return false;
             if (!ValidateDeck(data.Deck, out issue)) return false;
             if (!ValidatePartners(data.Partners, data.ActivePartnerIds, out issue)) return false;
+            if (data.PlayerPosition < 0 || data.PlayerPosition > data.ActivePartnerIds.Count + 1)
+                return Fail("旅人位置超出上阵范围", out issue);
             if (!ValidateIds(data.RelicIds, "遗物", id => RelicCatalog.Find(id) != null, out issue)) return false;
             if (!ValidateIds(data.BuildingIds, "建筑", id => BuildingCatalog.Find(id) != null, out issue)) return false;
             if (!ValidateIds(data.EventFlags, "事件标记", id => EventCatalog.Find(id) != null, out issue)) return false;

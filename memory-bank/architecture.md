@@ -9,7 +9,7 @@ aiEditMode: inherit
 ## 目录与程序集
 - `Assets/Scripts/Core/` — 核心运行时逻辑（程序集 OneJourney.Core，无外部引用）。
 - `Assets/Tests/EditMode/` — EditMode 测试（OneJourney.EditModeTests.asmdef，NUnit 风格）。
-- `Assets/Tests/PlayMode/` — `OneJourney.PlayModeTests` 在 `SampleScene` 上测试首领奖励、手牌提示和营地交互。测试使用独立的存档目录和引导键。
+- `Assets/Tests/PlayMode/` — `OneJourney.PlayModeTests` 在 `SampleScene` 上测试首领奖励、手牌提示、营地交互、队伍编成及牌组与遗物管理。测试使用独立的存档目录和引导键。
 
 ## 运行时入口与场景
 - `GameBootstrap.cs` — `[RuntimeInitializeOnLoadMethod(BeforeSceneLoad)]`：依次初始化 `GameConfigProvider`、`TutorialProgressService`、`ContentRegistry.LoadAll()`、`RunSession.Reset()` 与 `CampaignSaveService.Initialize()`。**不创建 UI**——UI 由场景承载（MVP 单场景，UI 不跨场景存活）。
@@ -26,7 +26,7 @@ aiEditMode: inherit
 - `GameFlow.cs` — 流程状态机：`CurrentState`（唯一状态源）、11 状态转移表（`IsAllowed`）、`TryTransition(to, reason)`（非法转移拒绝且无副作用并打警告）、状态日志 `Log`（上限 100 条，`LastTransition` 取最新）、`Reset` 清空日志、`Changed` 事件；A3-25 的 `RestoreSafeState` 仅允许读档恢复到 Map/Move/Camp，绕过普通转移表但仍重建一条可读恢复日志。`GameState` 枚举值：None/MainMenu/Combat/Map/Event/Camp/NewGame/Move/Reward/Victory/Defeat/Settlement（新状态为追加，旧值不变）。
 - `RunSession.cs` — 静态会话数据：随机种子（支持 `-seed <n>` 与 UI 种子输入）、`CurrentState` 委托 `GameFlow`、结算记录列表（上限 20 条）；`StartNewGame`（含阻塞检查 + `GameRandom` 初始化 + `RunRecord.Clear()` + `InitCampaignResources()` + `RegionMap.Generate(Plains)`）、`EnterTestPage`（Combat 时调用 `InitTestCombat` 创建测试战斗；Map 时生成地图；Camp 时补建造调试资源）、`RecordResolution`、`Reset`（清理 `Random`/`RunRecord`/`Records`/`GameFlow`/`PartnerRoster`/`RewardResolver`/`RegionMap`/资源/风险/疲劳；**遗物与首领击败标记跨测试入口保留**，仅新游戏 `StartNewGame` 清零）；`Random` 静态属性；`Changed` 事件驱动 UI 刷新。
 - 战役状态（A2-18）：`Food`/`Wealth`/`Reputation`/`Materials`（起始资源）、`Risk`（0-10 区域风险）、`PlayerFatigue`（主角战役疲劳）、`AmbushPending`（危机伏击标记）；`TryMoveToNode(nodeIndex)`（移动结算：Map→Move 状态转移（幂等）→粮食消耗（草原 1/密林 2）→不足惩罚（粮归 0/主角疲劳 +1/风险 +2）→风险增长（基础 +1/+2、精英额外 +1）→阈值 10 重置 5 并标记伏击，返回可读文本，拒绝时资源不变）；`SyncPlayerFromCombat`（胜利时回写旅人的当前生命、疲劳与疾病）；测试辅助 `SetFoodForTest`/`SetRiskForTest`/`SetWealthForTest`/`SetReputationForTest`/`SetMaterialsForTest`/`SetPlayerFatigueForTest`/`SetPlayerDiseaseForTest`。
-- `RunSession.BuildCampaignTeam` 在节点、伏击和事件战斗中复用战役队伍。上阵列表为空且阿德里安仍存活时，默认让他上阵。`CreateCampaignPlayer` 以 `PlayerHp`、疾病及疲劳重建旅人。`PartnerRoster.SyncFromCombat` 回写伙伴状态，将阵亡者移出上阵列表并保留其零生命记录。
+- `RunSession.BuildCampaignTeam` 在节点、伏击和事件战斗中复用战役队伍。新局由 `InitializeStartingTeam` 建立阿德里安在前、旅人在后的初始队伍。玩家可以让旅人独自出战，进入战斗时不会自动补人。`CreateCampaignPlayer` 以 `PlayerHp`、疾病及疲劳重建旅人。`PartnerRoster.SyncFromCombat` 回写伙伴状态，将阵亡者移出上阵列表并保留其零生命记录。
 - 节点战斗与区域切换（A2-23）：`StartNodeCombat(node)`（战斗/精英/首领节点按种子抽敌人→进入战斗，遭遇类型 Normal/Elite/Boss，伏击优先；**状态转移失败检查**，失败 End+return false）、`StartAmbushCombat`（§9.1：草原 EN01+EN02 / 密林 EN06+EN08，按精英奖励结算）、`AdvanceToNextRegion`（草原首领胜利→密林：保留牌组/伙伴/资源/遗物/建筑，重置风险与区域级一次性标记，Combat→Reward）、`RegionDisplayName()`（奖励区域池）。
 - 结局与结算（A2-24）：`SettlementSummary`（结果/原因/用时/区域进度/最终牌组/伙伴/资源/建筑/遗物/种子）+ `LastSettlement` 快照 + `EnterSettlement(victory, reason)`（Victory/Defeat→Settlement）+ `EnterVictoryState`（密林首领胜利）/`EnterDefeatState`（主角死亡）/`EnterRewardState`（普通/精英胜利）+ `MarkSessionStart`（会话计时）+ `RegionMapRegion`；胜利分支统一状态转移（首领密林→Victory、草原→切区域、普通/精英→Reward，修复战斗胜利后状态残留 Combat）；A3-25 起进入结算时先清理战斗临时态并删除活动存档，避免结局后继续到旧检查点。
 - 存档协调（A3-25，`RunSession.cs` 内）：`CanCaptureCheckpoint`/`CaptureSaveData`/`TryRestoreFromSaveData` 负责把各静态系统聚合为完整战役快照并在全量校验后一次性恢复；`TryContinue` 按 Map/NodeEntry/Camp 分流，成功后同时写入页面结算记录和 `RunRecord` 的“继续游戏”一般记录；`CompleteRewardAndReturnToMap` 保证奖励完成→清战斗→回地图→存档的顺序；`EventFlags` 保存已完成事件 ID。自动存档调用只放在明确的领域完成点，不订阅通用 `Changed` 事件。
@@ -46,13 +46,13 @@ aiEditMode: inherit
 - `RunRecordTests.cs` — 5 个 EditMode 用例：记录顺序/清空/超上限截断/分类名。
 
 ## 安全存档系统（A3-25）
-- `CampaignSaveData.cs` — 纯 `[Serializable]` DTO 定义，不执行文件 IO 或游戏逻辑。`CampaignSaveData` 聚合检查点、保存时间、种子与 RNG 内部状态、累计用时、资源、牌组与升级、伙伴与上阵顺序、遗物、建筑、事件标记、区域级一次性标记、地图拓扑/路径和本局记录；`SaveCheckpointKind` 仅有 Map / NodeEntry / Camp 三种安全恢复语义。
+- `CampaignSaveData.cs` — 纯 `[Serializable]` DTO 定义，不执行文件 IO 或游戏逻辑。`CampaignSaveData` 聚合检查点、保存时间、种子与 RNG 内部状态、累计用时、资源、牌组与升级、伙伴、`ActivePartnerIds`（按站位排列的伙伴 ID）、`PlayerPosition`（从 1 起算的旅人位置）、遗物、建筑、事件标记、区域级一次性标记、地图拓扑/路径和本局记录；`SaveCheckpointKind` 仅有 Map / NodeEntry / Camp 三种安全恢复语义。
 - `CampaignResourceSaveData.PlayerMissingHp` 为旅人有效生命上限与当前生命之差。伙伴记录 `CurrentHp`。`CampaignFlagSaveData` 保存 `UsedCampAction`、`SharpenPending` 和 `EquipPending`，从营地继续时保留已消耗的机会及下一战准备。
 - `CampaignSaveService.cs` — 存档基础设施边界：路径固定在 `Application.persistentDataPath`，外层 `SaveEnvelope` 包含结构版本与 SHA-256；写入先落临时文件，再替换主档并保留备份；读取顺序为主档→备份，备份成功时恢复主档；`CampaignSaveValidator` 在修改运行时状态前检查关键字段、范围、静态目录 ID、队伍、牌组、地图连通性与检查点一致性。文件损坏、字段缺失或版本不支持只返回明确错误，不钳制或猜测修复。
 - 当前写入版本 2。版本 1 通过完整性校验后由 `MigrateVersionOneHealth` 在内存中换算旅人（45 → 36）和阿德里安（42 → 30）的生命。新旧上限都扣除疾病影响，按剩余生命比例向上取整，阵亡者保持 0。换算后再执行完整数据校验，版本 2 不重复换算。
 - 安全点语义：新游戏地图、移动完成后的节点入口、事件完成、营地入口/操作、奖励全部完成并返回地图后写盘。NodeEntry 保存发生在随机抽取节点内容之前，因此战斗/事件/奖励中退出不会保存半结算状态，继续时会恢复 RNG 并从同一节点内容开头重启；Camp 检查点在入口效果结算后覆盖 NodeEntry，避免区域首次效果重复触发。
 - 明确不持久化：战斗单位副本、手牌/抽牌堆/弃牌堆/消耗区、回合/能量/护甲/流血/敌人意图、事件待选项、待领奖励和 UI 实例。它们要么由 NodeEntry 重新创建，要么必须在升级为下一安全点前完整清理。
-- `CampaignSaveTests.cs` — 19 个 EditMode 用例：全状态与 RNG 往返、三类节点入口恢复、事件/营地/奖励自动存档、战斗中拒绝覆盖、主档回退、双档损坏、缺字段、版本 1 生命换算、营地准备、战后生命及结算删档；测试通过可注入目录隔离真实玩家存档。
+- `CampaignSaveTests.cs` — 24 个 EditMode 用例：队伍站位与旧存档兼容、全状态与 RNG 往返、三类节点入口恢复、事件/营地/奖励自动存档、战斗中拒绝覆盖、主档回退、双档损坏、缺字段、版本 1 生命换算、营地准备、战后生命及结算删档；测试通过可注入目录隔离真实玩家存档。
 
 ## 卡牌系统（A1-13）
 - `CardDef.cs` — 卡牌效果类型枚举（28 种 `CardEffectType`：Damage/GainArmor/Heal/Draw/ApplyBleed/ApplyDisease/ApplyFatigue/AddMorale/RemoveBleed/RemoveDisease/RemoveFatigue/RemoveArmor/ReduceIntent/SelfArmor/PartnerArmor/BonusDrawNextTurn/CostReduction/Exhaust/SupplyFood/FocusFire/Taunt/RemoveCapture/RemoveInjury/PartnerDamage/AllPartnerDamage/DrawThenDiscard/DiscardThenDraw/ExhaustThenDraw/Choice）、效果条件枚举（TargetBleedGE2/SelfArmorGE10）、`CardEffect` 结构（Type/P0/P1/Condition）、`CardDef` 数据类（Id/DisplayName/Cost/TargetType/Rarity/Effects）。
@@ -73,7 +73,10 @@ aiEditMode: inherit
 - `CombatStatusTests.cs` — 16 个 EditMode 用例：流血叠加/真实伤害/衰减/致死/死亡不施加/疾病上限钳制/疲劳上限钳制/士气加成重置/多状态共存顺序。
 - `CampaignDeck.cs` — 战役牌组（A2-16）：战斗外持久化卡牌集合；`AddCard`（≤30）/`RemoveCard`/`RemoveCardAt`（≥10）/`CloneCardList`；A2-19：`IsInitialLockedCard`（初始牌组锁定，不可被事件移除）/`HasRemoveableCard`/`RemoveableCards`（事件移除卡选项）/`UpgradedCards`+`UpgradeCard`（升级标记，同卡仅一次）。
 - `RewardResolver.cs` — 战斗奖励（A2-16）：按遭遇类型生成资源+卡牌选项；`PendingOptions`/`ClaimCard`（领取后只移除卡牌选项，遗物保留——A2-23 起卡牌与遗物各选一个）/`ClaimRelic`（领取后只移除遗物选项，卡牌保留）/`SkipReward`/`Clear`；A2-20：资源奖励由 `RunSession.ApplyCombatRewards` 在胜利时钳制入账（跳过只放弃卡牌）；A2-21：池逻辑重构为 `BuildRegionPool(region, commonOnly)`（区域来源卡 + 建筑奖励卡 B03：C04/C11、B04：C34/C37/C40 跨区域进池），新增 `RewardPoolContains(region, cardId)` 池内容直查；A2-22：遗物奖励（配置表 §5.1）精英 +2 件、首领 +3 件（`GenerateRelicOptions`：未持有池、已持有不重复、BossOnly 仅首领出），`RewardOption.RelicId`。
-- `PartnerDef.cs` / `PartnerRoster.cs` — 伙伴系统（A2-15）：8 名伙伴静态定义 + 运行时状态（招募/上阵/HP/疾病/疲劳/忠诚度）；`BuildCombatTeam`（伙伴在前旅人第二位）/`SyncFromCombat`/`InitTestRoster`；A3-25 的 `CaptureSaveData`/`RestoreSaveData` 保存全部伙伴状态及 `_activeTeam` 的有序 ID，避免只恢复招募标记而丢失编队顺序。
+- `PartnerDef.cs` / `PartnerRoster.cs` — 管理 8 名伙伴的招募、上阵、生命、疾病、疲劳和忠诚度。`FormationIds` 将旅人插入伙伴序列，`SetFormation` 校验旅人恰好一位、总人数不超过 4、伙伴已招募且存活、ID 无重复。`BuildCombatTeam` 按确认的站位建队。`SyncFromCombat` 移除阵亡伙伴时保留其余队员的相对顺序。
+- `RunSession.TryApplyFormation` 只接受地图和营地的调整，确认后写入对应安全检查点，写入失败恢复原队伍。编队不消耗营地行动。存档沿用第 2 版，旧档缺少 `PlayerPosition` 时按默认第二位恢复，若没有上阵伙伴则沿用旧版的存活阿德里安补位规则。新档以位置 1 和空伙伴列表记录旅人独行。
+- `FormationView.cs` / `Assets/Prefabs/FormationOverlay.prefab` — `SampleScene` 的 `GameUi` 持有弹窗引用，地图、营地、事件以及 `BattleView` 的战斗和奖励页共用入口。地图和营地支持前移、后移、上阵和下阵，取消或 Esc 放弃草稿。其他页面仅查看，战斗中展示实时状态。营地按已确认顺序排列队员，后备列在末尾。
+- `RunSession.ApplyRecruitment` 处理事件直接招募和事件战斗胜利招募。新伙伴进入后备，`NewPartnerId` 让 `GameUi` 在返回地图时自动打开一次编队面板。重复招募按原规则增加忠诚度，且不触发弹窗。
 - `CardCatalogTests.cs` — 覆盖卡牌定义、出牌流程、格挡数值、包扎打出与未打出时的去向、满手时先抽再弃的实际张数。
 - `PartnerRosterTests.cs` — 16 个 EditMode 用例（A2-15）：数据完整性/招募/上阵上限/未招募拒绝/死亡拒绝/BuildCombatTeam/SyncFromCombat/Clear。
 - `CampaignDeckTests.cs` — 12 个 EditMode 用例（A2-16）：牌组初始化/上下限/独立副本/奖励生成/领取/跳过。
@@ -85,10 +88,18 @@ aiEditMode: inherit
 - `RegionMap.cs` — 区域节点地图：`RegionMapNode`（Id/Layer/Type/EnemyPoolIds/EventPoolIds/NextIndexes）+ 静态管理器 `RegionMap`：`Generate(region, rng)` 支持草原与密林（配置表 §9：L1 战斗/事件/营地、L2 战斗/事件/精英、L3 战斗/事件/营地、L4 首领；草原敌人池 EN01/02/04+EN03+EN05 事件 E01-E10，密林 EN06/07/09+EN08+EN10 事件 E11-E20；层内随机、连通性保证：上下层出入度≥1、第三层全连首领、无回退）、`TryMoveTo`（下一层/相连/未访问三查）、`ReachableNext`（UI 高亮）、`Clear`、`Region`（当前区域）；A3-25 的 `CaptureSaveData`/`RestoreSaveData` 直接保存并恢复节点顺序、内容池、连接、当前位置、访问集合和路径，不依赖重新生成地图。
 
 ## 地图界面 Prefab（2026-09-14 全屏适配）
-- `Assets/Prefabs/MapPage.prefab` / `MapPageView.cs` — Canvas 直属全屏页面（根节点 stretch，基准 `1920×1080`）：横向内容按 `8/7` 缩放；`HeaderPanel` 贴顶，`RoutePanel` 高 823 本地单位并贴底。顶部绑定区域标题、层数进度、四资源、风险提示、`HelpButton` 与 `ReturnToMenuButton`；页面不保存地图规则状态。
+- `Assets/Prefabs/MapPage.prefab` / `MapPageView.cs` — Canvas 直属全屏页面（根节点 stretch，基准 `1920×1080`）：横向内容按 `8/7` 缩放；`HeaderPanel` 贴顶，`RoutePanel` 高 823 本地单位并贴底。顶部绑定区域标题、层数进度、四资源、风险提示、队伍、牌组、遗物、`HelpButton` 与 `ReturnToMenuButton`；页面不保存地图规则状态。
 - `MapPageView.RowY` 根据 `NodeLayer.rect.height` 动态计算起点与第 1-4 层的五条纵向行，统一更新节点、连接线、Guide 与 GuideLabel；当前安全边距为 56 本地单位，避免起点/首领节点和焦点描边被上下边界裁切。横向坐标仍按同层节点数计算，地图拓扑与移动规则不变。
 - `Assets/Prefabs/MapNode.prefab` / `MapNodeView.cs` — 单个地图节点模板与视觉状态组件：未来/可达/当前/已访问四态，节点类型徽标、层数和状态文字；只有可达节点可交互，首次点击进入选中态，第二次点击通过回调交给 `GameUi.OnMapNodeClicked` 执行领域移动，`Esc` 可取消首次选择。
 - `GameUi.RefreshMapPage` — `GameUi` 与地图 View 的适配层：传入 `RegionMap.Nodes/Path/VisitedIndexes/ReachableNext`、当前资源与风险文本；旧 `MapNodes` 纵向按钮生成逻辑已删除，地图规则仍全部归 `RegionMap`/`RunSession`。
+
+## 常驻牌组与遗物
+- `GameUi.AddJourneyButtons` 在地图、营地、事件、战斗和奖励页并列放置「队伍」「牌组」「遗物」。`SampleScene` 的 `GameUi` 持有 `InventoryOverlay.prefab` 引用，首次打开时实例化 `InventoryView`。营地原有「牌组管理」也打开该窗口。切页时关闭弹窗，Esc 只退出当前弹窗，焦点交回原页面。
+- `GameUi.OpenInventory` 首次打开面板时检查 `_inventoryPrefab`。若导入新资源后已打开的场景仍缺少引用，仅在 Unity 编辑器内通过 `AssetDatabase.LoadAssetAtPath` 从 `Assets/Prefabs/InventoryOverlay.prefab` 重新取得并缓存 `InventoryView`。正式版依赖 `SampleScene` 的序列化绑定。引用仍为空时记录明确错误并停止实例化。
+- 牌组页从 `RunSession.CampaignDeck` 读取战役牌组，按 ID 合并同名卡并统计数量，标明初始卡和升级状态。手牌、奖励与牌组共用 `CardDef.RoleName` 和 `RarityName`。类别筛选、费用排序及每页 8 种的翻页只改变显示顺序。战斗中额外显示手牌、抽牌堆、弃牌堆和耗尽区数量。
+- 遗物页从 `RunSession.Relics` 读取实际持有的遗物，按探索或战斗筛选。效果来自 `RelicCatalog`，区域次数读取 `RunSession` 的铁锅、医师药箱和商队印记状态，战斗次数读取 `CombatManager` 的狼牙坠饰和指挥旗状态。每次打开都重新读取，领取奖励后即可查看。
+- 营地内可从牌组页转入铁匠铺的免费升级选牌流程，或从遗物页转入医师药箱选人流程。原有资格、目标和次数限制继续生效。药箱仅在移除疾病或疲劳成功后扣除机会并写入营地存档。浏览窗口不改变资源、抽牌顺序或存档结构。
+- `InventoryTests.cs`、`BossRewardTests.cs` 覆盖入口点击、满牌组筛选排序与翻页、空遗物、全遗物、营地服务、战斗中触发状态、事件和奖励上下文。使用独立临时存档和引导键。`OpenRelics_MissingEditorReference_RestoresOverlayAndShowsSavedRelics` 检查场景绑定，模拟编辑器引用丢失，验证读档后两件遗物均可见且牌组仍可打开。
 
 ## 遗物系统（A2-22）
 - `RelicCatalog.cs` — 8 件遗物静态目录（配置表 §7）：`RelicDef`（Id/DisplayName/EffectText/BossOnly）；R01 旅人罗盘（地图显示全部节点，MVP 天然生效）/R02 铁锅（每区域首次进营地粮 +4）/R03 琥珀护符（每场战斗开始全队 +3 护甲）/R04 医师药箱（每区域首次进营地移除疾病或疲劳）/R05 商队印记（每区域首次事件财富 +5）/R06 狼牙坠饰（每场首次普通伤害 +3）/R07 指挥旗（每场首张战术卡 -1 费）/R08 不熄灯（BossOnly，首领战开始 +2 士气）。
@@ -141,7 +152,7 @@ aiEditMode: inherit
 - EventSystem：`EventSystem + StandaloneInputModule`（Legacy Input）提供方向键与 Submit/Cancel 基础事件，`AccessibilityInputController` 补充 Tab 循环、上下文取消、帮助快捷键、模态焦点栈和滚动跟随。
 
 ## 营地界面 Prefab（2026-09-14 全屏与文字适配）
-- `Assets/Prefabs/CampOptions.prefab` — Canvas 直属全屏根节点；`HeaderPanel` 与 `CampLayout` 以 `8/7` 缩放并保留用户后续调整的纵向布局，左侧为队伍滚动区、右侧为设施双列滚动区。Header 展示标题、四资源、最近结算/操作提示、`HelpButton` 与 `ReturnToMenuButton`。
+- `Assets/Prefabs/CampOptions.prefab` — Canvas 直属全屏根节点；`HeaderPanel` 与 `CampLayout` 以 `8/7` 缩放并保留用户后续调整的纵向布局，左侧为队伍滚动区、右侧为设施双列滚动区。Header 展示标题、四资源、最近结算/操作提示、`FormationButton`、`DeckButton`、`RelicsButton`、`HelpButton` 与 `ReturnToMenuButton`。
 - `CampLayout/FacilityPanel/FacilityScroll/Viewport/FacilityGrid` — 固定 2 列、间距 12；单元尺寸 `445×140`。Grid 单元高度必须与 `CampFacilityCard.prefab` 一致，不能回退为 104，否则 Grid 会覆盖卡片 Prefab 高度并令 Title/Detail Rect 各越出卡片约 3.5px。
 - `Assets/Prefabs/CampTeamCard.prefab` / `CampTeamCardView.cs` — 伙伴卡模板与绑定组件：头像占位、姓名、编队位置/定位、HP/忠诚、疲劳/疾病、主/次操作按钮；同一模板渲染主角与所有已招募伙伴。
 - `Assets/Prefabs/CampFacilityCard.prefab` / `CampFacilityCardView.cs` — `445×140` 设施卡模板：图标、名称、成本/条件/效果、禁用状态与点击入口；Detail 区高 82、字号自动 12-14。篝火、牌组、建筑、遗物服务和离开入口共用。
@@ -161,7 +172,7 @@ aiEditMode: inherit
 - `BottomBar/HandCards` 宽 1452，居中排列 7 张宽 200 的牌，间距 8。`BattleView.RefreshDeckCounts` 在抽牌堆旁显示手牌数量和上限，满手或少抽时使用金色文字并给出具体提示。
 - `Assets/Prefabs/UnitCard.prefab` / `Assets/Prefabs/EnemyCard.prefab` — 结构相同的单位卡模板（TopBar/Name/HP/Status/Intent），分别提供友方与敌方基线样式；`BattleView.CreateUnitCard` 写入实时数据并在选目标模式追加金色高亮。`EnemyCard/Intent` 固定为 `FontStyles.Normal + FontWeight.Regular`，运行时敌人意图不加粗。
 - `Assets/Prefabs/HandCard.prefab` — 战斗手牌与奖励卡共享的唯一卡牌模板：固定 `200×300`、缩放 1，TopBar / CostRow(Cost/Name) / Effect。Effect Rect 为 `188×64`，字号自动 11-16；费用、名称和效果均为 `FontStyles.Normal`。`BattleView.CreateHandCard` / `CreateRewardCard` 写入类别和稀有度文字并再次强制普通字重，不覆盖卡片 RectTransform 或 LayoutElement。
-- `Assets/Prefabs/RewardPage.prefab` — 独立奖励页：`HeaderPanel` 包含胜利标题、资源摘要、`HelpButton` 与 `ReturnToMenuButton`；内容区处理卡牌/遗物，底栏处理放弃剩余奖励与继续旅程。
+- `Assets/Prefabs/RewardPage.prefab` — 独立奖励页：`HeaderPanel` 包含胜利标题、资源摘要、队伍、牌组、遗物、`HelpButton` 与 `ReturnToMenuButton`；内容区处理卡牌/遗物，底栏处理放弃剩余奖励与继续旅程。
 - `Assets/Prefabs/RelicReward.prefab` — `280×124` 横向金色遗物槽：图标占位、名称、效果与首领专属标签；只由奖励页实例化。
 - 草原首领首次胜利会先解锁建筑并触发刷新。`GameUi.Refresh` 在战斗已获胜但战役状态仍为 `Combat` 时跳过胜利页构建，等待奖励生成和区域切换。`BattleView.OnRewardContinue` 交由 `GameUi.ReturnToMap` 处理，仍有待选奖励时保留奖励页。`CompleteRewardAndReturnToMap` 成功后清理战斗、返回密林地图并存档。
 - `BattleView.ShowRewardPage` — 保留 `RewardResolver` 全局混合索引，分别将卡牌/遗物放入独立容器；领卡后遗物区自动居中，全部处理后隐藏选项区并显示完成提示。卡牌类别标签按 C01-C40 目录段映射为攻击/防御/策略/战术/后勤，稀有度只作展示，不改奖励规则；返回主菜单会关闭战斗/奖励运行时实例并交给 `GameUi.ReturnToMenu` 清理会话。

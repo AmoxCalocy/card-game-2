@@ -72,5 +72,35 @@ namespace OneJourney.Core
         public string EffectText;
         public string Description;
         public List<CardEffect> Effects = new List<CardEffect>();
+
+        // 与配置表的五个卡牌分组一致，手牌、战利品和战役牌组共用。
+        public string RoleName
+        {
+            get
+            {
+                if (Id != null && Id.Length > 1 && int.TryParse(Id.Substring(1), out int number))
+                {
+                    if (number <= 8) return "攻击";
+                    if (number <= 16) return "防御";
+                    if (number <= 24) return "策略";
+                    if (number <= 32) return "战术";
+                }
+                return "后勤";
+            }
+        }
+
+        public string RarityName
+        {
+            get
+            {
+                switch (Rarity)
+                {
+                    case CardRarity.Rare: return "精良";
+                    case CardRarity.Epic: return "稀有";
+                    case CardRarity.Legendary: return "传说";
+                    default: return "普通";
+                }
+            }
+        }
     }
 }

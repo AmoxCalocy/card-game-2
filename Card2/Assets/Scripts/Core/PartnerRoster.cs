@@ -41,6 +41,9 @@ namespace OneJourney.Core
         public static readonly List<PartnerState> All = new List<PartnerState>();
         public static IReadOnlyList<PartnerState> ActiveTeamMembers => _activeTeam;
         public static int ActiveCount => _activeTeam.Count;
+        public const string PlayerId = "PLAYER";
+        // 从 1 开始计数，位置包含旅人本人。
+        public static int PlayerPosition { get; private set; } = 1;
 
         private static readonly List<PartnerState> _activeTeam = new List<PartnerState>();
         private static readonly Dictionary<string, PartnerState> _byId = new Dictionary<string, PartnerState>();
@@ -90,12 +93,15 @@ namespace OneJourney.Core
         /// <summary>将伙伴设为上阵。主战队伍不能超过 MaxPartySize-1（主角占一位）。</summary>
         public static string SetActiveTeam(IReadOnlyList<string> partnerIds)
         {
+            if (partnerIds == null) return "队伍不能为空";
             int maxPartners = GameStartParameters.MaxPartySize - 1;
             if (partnerIds.Count > maxPartners)
                 return "最多上阵 " + maxPartners + " 名伙伴";
 
+            var seen = new HashSet<string>();
             foreach (var id in partnerIds)
             {
+                if (string.IsNullOrEmpty(id) || !seen.Add(id)) return "伙伴 ID 为空或重复";
                 var p = Find(id);
                 if (p == null) return "不存在的伙伴 ID：" + id;
                 if (!p.IsRecruited) return p.Def.DisplayName + " 尚未招募";
@@ -113,7 +119,39 @@ namespace OneJourney.Core
                 _activeTeam.Add(p);
             }
 
+            PlayerPosition = _activeTeam.Count == 0 ? 1 : 2;
             return null; // OK
+        }
+
+        public static List<string> FormationIds()
+        {
+            var ids = CaptureActivePartnerIds();
+            ids.Insert(PlayerPosition - 1, PlayerId);
+            return ids;
+        }
+
+        internal static string SetFormation(IReadOnlyList<string> orderedIds)
+        {
+            if (orderedIds == null || orderedIds.Count == 0) return "旅人必须上阵";
+            if (orderedIds.Count > GameStartParameters.MaxPartySize) return "上阵人数超过上限";
+            var partners = new List<string>();
+            int position = 0;
+            for (int i = 0; i < orderedIds.Count; i++)
+            {
+                if (orderedIds[i] != PlayerId)
+                {
+                    partners.Add(orderedIds[i]);
+                    continue;
+                }
+
+                if (position != 0) return "旅人不能重复上阵";
+                position = i + 1;
+            }
+
+            if (position == 0) return "旅人必须上阵";
+            string issue = SetActiveTeam(partners);
+            if (issue == null) PlayerPosition = position;
+            return issue;
         }
 
         /// <summary>将战斗结果同步回伙伴状态（HP/疾病/疲劳）。</summary>
@@ -130,12 +168,15 @@ namespace OneJourney.Core
                 if (!u.IsAlive)
                 {
                     p.IsInActiveTeam = false;
-                    _activeTeam.Remove(p);
+                    int index = _activeTeam.IndexOf(p);
+                    if (index < 0) continue;
+                    if (index < PlayerPosition - 1) PlayerPosition--;
+                    _activeTeam.RemoveAt(index);
                 }
             }
         }
 
-        /// <summary>构建当前上阵队伍的战斗单位列表（伙伴在前，旅人放第二位）。</summary>
+        /// <summary>按已确认的站位构建战斗副本。</summary>
         public static List<CombatUnit> BuildCombatTeam(CombatUnit player)
         {
             var team = new List<CombatUnit>();
@@ -144,27 +185,15 @@ namespace OneJourney.Core
                 if (!p.IsAlive) continue;
                 team.Add(p.ToCombatUnit());
             }
-            if (team.Count == 0) team.Add(player);
-            else team.Insert(1, player); // 旅人固定在第二位
+            team.Insert(System.Math.Min(PlayerPosition - 1, team.Count), player);
             return team;
         }
 
-        /// <summary>招募测试用默认伙伴（P01 阿德里安），直接上阵。</summary>
-        public static void InitTestRoster()
+        public static void InitializeStartingTeam()
         {
             Clear();
-            var p01 = Find("P01");
-            if (p01 != null)
-            {
-                p01.IsRecruited = true;
-                p01.CurrentHp = p01.Def.MaxHp;
-                p01.Disease = 0;
-                p01.Fatigue = 0;
-                p01.Loyalty = 60;
-                _activeTeam.Clear();
-                p01.IsInActiveTeam = true;
-                _activeTeam.Add(p01);
-            }
+            Recruit("P01");
+            SetActiveTeam(new[] { "P01" });
         }
 
         internal static List<PartnerSaveData> CaptureSaveData()
@@ -193,7 +222,7 @@ namespace OneJourney.Core
             return result;
         }
 
-        internal static void RestoreSaveData(List<PartnerSaveData> partners, List<string> activePartnerIds)
+        internal static void RestoreSaveData(List<PartnerSaveData> partners, List<string> activePartnerIds, int playerPosition)
         {
             Clear();
             foreach (var saved in partners)
@@ -206,11 +235,21 @@ namespace OneJourney.Core
                 partner.Fatigue = saved.Fatigue;
             }
 
+            // 旧档没有位置字段，沿用原先的默认前排和旅人第二位规则。
+            if (playerPosition == 0 && activePartnerIds.Count == 0 && Find("P01").IsAlive)
+            {
+                Recruit("P01");
+                SetActiveTeam(new[] { "P01" });
+                return;
+            }
+
             SetActiveTeam(activePartnerIds);
+            if (playerPosition > 0) PlayerPosition = playerPosition;
         }
 
         public static void Clear()
         {
+            PlayerPosition = 1;
             _activeTeam.Clear();
             foreach (var p in All)
             {

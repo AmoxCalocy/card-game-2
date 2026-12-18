@@ -24,6 +24,7 @@ namespace OneJourney.Core
         public CampaignDeckSaveData Deck;
         public List<PartnerSaveData> Partners;
         public List<string> ActivePartnerIds;
+        public int PlayerPosition; // 1 至队伍人数，旧存档缺少此字段时为 0。
         public List<string> RelicIds;
         public List<string> BuildingIds;
         public List<string> EventFlags;

@@ -40,6 +40,112 @@ namespace OneJourney.Tests.EditMode
         }
 
         [Test]
+        public void TryApplyFormation_InvalidTeam_LeavesOrderAndCheckpointUntouched()
+        {
+            var initial = new[] { "P01", "PLAYER" };
+            CollectionAssert.AreEqual(initial, PartnerRoster.FormationIds());
+            string json = File.ReadAllText(CampaignSaveService.PrimaryPath);
+            PartnerRoster.Recruit("P02");
+            PartnerRoster.Recruit("P03");
+            PartnerRoster.Recruit("P04");
+            PartnerRoster.Find("P04").CurrentHp = 0;
+            foreach (var invalid in new[]
+            {
+                new[] { "P01" }, new[] { "PLAYER", "PLAYER" }, new[] { "PLAYER", "P01", "P01" },
+                new[] { "PLAYER", "P04" }, new[] { "PLAYER", "P05" }, new[] { "PLAYER", "invalid" },
+                new[] { "PLAYER", "P01", "P02", "P03", "P04" }
+            })
+            {
+                Assert.IsFalse(RunSession.TryApplyFormation(invalid, out _));
+                CollectionAssert.AreEqual(initial, PartnerRoster.FormationIds());
+            }
+            Assert.AreEqual(json, File.ReadAllText(CampaignSaveService.PrimaryPath));
+        }
+
+        [Serializable]
+        private class LegacyEnvelope
+        {
+            public int SchemaVersion;
+            public string Payload;
+            public string IntegrityHash;
+        }
+
+        [Test]
+        public void TryContinue_MissingPlayerPosition_DefaultsToSecondAndKeepsPartnerOrder()
+        {
+            PartnerRoster.Recruit("P02");
+            Assert.IsTrue(RunSession.TryApplyFormation(new[] { "PLAYER", "P02", "P01" }, out string issue), issue);
+            var path = CampaignSaveService.PrimaryPath;
+            var envelope = UnityEngine.JsonUtility.FromJson<LegacyEnvelope>(File.ReadAllText(path));
+            StringAssert.Contains("\"PlayerPosition\":1,", envelope.Payload);
+            envelope.Payload = envelope.Payload.Replace("\"PlayerPosition\":1,", "");
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(envelope.Payload));
+                envelope.IntegrityHash = BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+            }
+            File.WriteAllText(path, UnityEngine.JsonUtility.ToJson(envelope));
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            CollectionAssert.AreEqual(new[] { "P02", "PLAYER", "P01" }, PartnerRoster.FormationIds());
+        }
+
+        [Test]
+        public void TryApplyFormation_Solo_SurvivesContinueAndCombat()
+        {
+            Assert.IsTrue(RunSession.TryApplyFormation(new[] { "PLAYER" }, out string issue), issue);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            CollectionAssert.AreEqual(new[] { "PLAYER" }, PartnerRoster.FormationIds());
+            Assert.IsTrue(PartnerRoster.Find("P01").IsRecruited);
+            int index = FindReachable(NodeType.Combat);
+            RunSession.TryMoveToNode(index);
+            Assert.IsTrue(RunSession.StartNodeCombat(RegionMap.Nodes[index]));
+            Assert.AreEqual(1, CombatManager.PlayerTeam.Count);
+            Assert.IsTrue(CombatManager.PlayerTeam[0].IsPlayerCharacter);
+            Assert.IsFalse(RunSession.TryApplyFormation(new[] { "P01", "PLAYER" }, out _));
+        }
+
+        [Test]
+        public void TryApplyFormation_Camp_PreservesActionAndCombatOrderAfterLoad()
+        {
+            PartnerRoster.Recruit("P02");
+            PartnerRoster.Recruit("P03");
+            RunSession.TryMoveToNode(FindReachable(NodeType.Camp));
+            Assert.IsTrue(GameFlow.TryTransition(GameState.Camp, "进入营地"));
+            RunSession.EnterCampNode();
+            RunSession.UseCampAction(CampAction.Sharpen);
+            var order = new[] { "P03", "P02", "PLAYER", "P01" };
+            Assert.IsTrue(RunSession.TryApplyFormation(order, out string issue), issue);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.AreEqual(GameState.Camp, RunSession.CurrentState);
+            Assert.AreEqual(CampAction.Sharpen, RunSession.UsedCampAction);
+            Assert.IsTrue(GameFlow.TryTransition(GameState.Map, "离开营地"));
+            RunSession.TryMoveToNode(RegionMap.ReachableNext()[0]);
+            Assert.IsTrue(RunSession.StartAmbushCombat());
+            var team = CombatManager.PlayerTeam;
+            CollectionAssert.AreEqual(order, team.ConvertAll(u => u.Id));
+            Assert.AreEqual("P03", CombatManager.PickDefaultTarget(team).Id);
+            team[0].CurrentHp = 0;
+            PartnerRoster.SyncFromCombat(team);
+            CollectionAssert.AreEqual(new[] { "P02", "PLAYER", "P01" }, PartnerRoster.FormationIds());
+        }
+
+        [Test]
+        public void ChooseEventOption_RepeatRecruit_AwardsLoyaltyWithoutNewPartnerPrompt()
+        {
+            RunSession.TryMoveToNode(FindReachable(NodeType.Event));
+            Assert.IsTrue(RunSession.StartEvent("E04"));
+            Assert.IsFalse(RunSession.TryApplyFormation(new[] { "PLAYER" }, out _));
+            var partner = PartnerRoster.Find("P01");
+            int previous = partner.Loyalty;
+            RunSession.ChooseEventOption(0);
+            Assert.AreEqual(previous + 10, partner.Loyalty);
+            Assert.IsNull(RunSession.NewPartnerId);
+        }
+
+        [Test]
         public void MapRoundTrip_RestoresCampaignAndRandomState()
         {
             RunSession.SetFoodForTest(9);

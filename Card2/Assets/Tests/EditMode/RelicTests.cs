@@ -126,6 +126,16 @@ namespace OneJourney.Tests.EditMode
         // ---- R04 医师药箱：每区域首次进营地移除疾病/疲劳 ----
 
         [Test]
+        public void RelicClinic_InvalidTarget_PreservesUseForLater()
+        {
+            RunSession.AddRelicForTest("R04");
+            RunSession.RelicClinic("P08", true);
+            Assert.IsTrue(RunSession.RelicClinicAvailable);
+            RunSession.RelicClinic("PLAYER", false);
+            Assert.IsTrue(RunSession.RelicClinicAvailable);
+        }
+
+        [Test]
         public void R04_ClinicRemovesDisease()
         {
             RunSession.AddRelicForTest("R04");

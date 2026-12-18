@@ -1033,6 +1033,8 @@ MonoBehaviour:
   _modeSwitchModes: 000000000100000002000000
   _quitButton: {fileID: 964569590}
   _mapPageView: {fileID: 270034259}
+  _inventoryPrefab: {fileID: 7402523224519545650, guid: 1001bba1867bd5c439756d5710073962, type: 3}
+  _formationPrefab: {fileID: 8055132303298864036, guid: e41b9d9c3dd0106439f9a415bd23d3c6, type: 3}
   _campOptionContainer: {fileID: 1132667699}
   _campLayoutRoot: {fileID: 349733399}
   _campTeamContainer: {fileID: 1121368396}

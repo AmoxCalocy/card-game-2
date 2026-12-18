@@ -719,6 +719,8 @@ namespace OneJourney.Tests.EditMode
             CombatManager.CheckEndCondition();
 
             Assert.IsTrue(Partner("P08").IsRecruited, "胜利后招募 P08");
+            Assert.AreEqual("P08", RunSession.NewPartnerId);
+            Assert.IsFalse(Partner("P08").IsInActiveTeam);
             Assert.AreEqual(4, RunSession.Reputation);
         }
 

@@ -161,6 +161,7 @@ namespace OneJourney.Core
                 ?? r.Find("MainArea/EndTurnBtn")?.GetComponent<Button>();
             _returnButton = r.Find("MainArea/RightPanel/ReturnBtn")?.GetComponent<Button>();
             _helpButton = r.Find("MainArea/RightPanel/HelpButton")?.GetComponent<Button>();
+            GetComponent<GameUi>()?.AddJourneyButtons(r.Find("TopBar"), new Vector2(0, 0.5f), new Vector2(1090, 0));
             // 测试入口遭遇翻页：BattlePage 顶部按钮仅在测试配置下显示。
             _prevEncounterButton = r.Find("TopBar/Button_PrevEncounter")?.GetComponent<Button>();
             _nextEncounterButton = r.Find("TopBar/Button_NextEncounter")?.GetComponent<Button>();
@@ -259,6 +260,7 @@ namespace OneJourney.Core
             _rewardContinueText = r.Find("BottomBar/ContinueBtn/Text")?.GetComponent<TMP_Text>();
             _rewardMenuButton = r.Find("HeaderPanel/ReturnToMenuButton")?.GetComponent<Button>();
             _rewardHelpButton = r.Find("HeaderPanel/HelpButton")?.GetComponent<Button>();
+            GetComponent<GameUi>()?.AddJourneyButtons(r.Find("HeaderPanel"), Vector2.one, new Vector2(-516, -50));
             if (_rewardSkipBtn != null) _rewardSkipBtn.onClick.AddListener(OnRewardSkip);
             if (_rewardContinueBtn != null) _rewardContinueBtn.onClick.AddListener(OnRewardContinue);
             if (_rewardMenuButton != null) _rewardMenuButton.onClick.AddListener(OnRewardReturnToMenu);
@@ -415,8 +417,8 @@ namespace OneJourney.Core
 
             SetTmp(go, "Word/CostRow/Cost", card.Cost.ToString());
             SetTmp(go, "Word/CostRow/Name", card.DisplayName
-                + "  <size=60%><color=#E9BD5A>" + RewardCardRole(card) + " · "
-                + RewardRarityName(card.Rarity) + "</color></size>");
+                + "  <size=60%><color=#E9BD5A>" + card.RoleName + " · "
+                + card.RarityName + "</color></size>");
             SetTmp(go, "Word/Effect", card.EffectText);
 
             TMP_FontAsset font = _rewardTitleText != null ? _rewardTitleText.font : null;
@@ -514,30 +516,6 @@ namespace OneJourney.Core
             }
 
             _rewardCardGos.Add(go);
-        }
-
-        private static string RewardCardRole(CardDef card)
-        {
-            if (card != null && card.Id != null && card.Id.Length > 1
-                && int.TryParse(card.Id.Substring(1), out int number))
-            {
-                if (number <= 8) return "攻击";
-                if (number <= 16) return "防御";
-                if (number <= 24) return "策略";
-                if (number <= 32) return "战术";
-            }
-            return "后勤";
-        }
-
-        private static string RewardRarityName(CardRarity rarity)
-        {
-            switch (rarity)
-            {
-                case CardRarity.Rare: return "精良";
-                case CardRarity.Epic: return "稀有";
-                case CardRarity.Legendary: return "传说";
-                default: return "普通";
-            }
         }
 
         private void OnRewardSkip()
@@ -766,7 +744,7 @@ namespace OneJourney.Core
 
             SetTmp(go, "Word/CostRow/Cost", card.Cost.ToString());
             SetTmp(go, "Word/CostRow/Name", card.DisplayName + (selected ? " [已选]" : ""));
-            SetTmp(go, "Word/Effect", "[" + RewardCardRole(card) + "] " + card.EffectText);
+            SetTmp(go, "Word/Effect", "[" + card.RoleName + "] " + card.EffectText);
 
             TMP_FontAsset uiFont = _turnInfoText != null ? _turnInfoText.font : null;
             var costText = go.transform.Find("Word/CostRow/Cost")?.GetComponent<TMP_Text>();

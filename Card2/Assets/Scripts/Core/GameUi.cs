@@ -34,6 +34,10 @@ namespace OneJourney.Core
 
         [Header("地图页（A2-17 / 布局优化）")]
         [SerializeField] private MapPageView _mapPageView;
+        [SerializeField] private FormationView _formationPrefab;
+        private FormationView _formation;
+        [SerializeField] private InventoryView _inventoryPrefab;
+        private InventoryView _inventory;
 
         [Header("营地页（A2-21 / 布局优化）")]
         [SerializeField] private Transform _campOptionContainer;
@@ -64,7 +68,7 @@ namespace OneJourney.Core
         private Button _victoryMenuButton;
         private Button _victoryRestartButton;
 
-        private enum CampPageMode { None, Rest, ClinicCamp, ClinicTown, ClinicRelic, FreeUpgrade, DeckView }
+        private enum CampPageMode { None, Rest, ClinicCamp, ClinicTown, ClinicRelic, FreeUpgrade }
         private CampPageMode _campMode;
         private Button _campPreferredButton;
 
@@ -115,6 +119,10 @@ namespace OneJourney.Core
 
         private void ResolvePrefabPageRefs()
         {
+            AddJourneyButtons(_mapPageView?.transform.Find("HeaderPanel"), new Vector2(1, 0.5f), new Vector2(-486, 0));
+            AddJourneyButtons(_campOptionContainer?.Find("HeaderPanel"), new Vector2(1, 0.5f), new Vector2(-486, 0));
+            AddJourneyButtons(_eventPageView?.transform.Find("IllustrationPanel"), new Vector2(0.5f, 1), new Vector2(0, -60));
+
             if (_mapPageView != null)
                 _mapMenuButton = _mapPageView.transform.Find("HeaderPanel/ReturnToMenuButton")?.GetComponent<Button>();
 
@@ -146,6 +154,70 @@ namespace OneJourney.Core
                 _victoryRestartButton = card?.Find("RestartButton")?.GetComponent<Button>();
                 _victoryRestartText = card?.Find("RestartButton/Text")?.GetComponent<TMP_Text>();
             }
+        }
+
+        internal void AddJourneyButtons(Transform parent, Vector2 anchor, Vector2 center)
+        {
+            if (parent == null || _mapPageView == null || parent.Find("FormationButton") != null) return;
+            var template = _mapPageView.transform.Find("HeaderPanel/HelpButton").GetComponent<Button>();
+            Add("FormationButton", "队伍", -1, OpenFormation);
+            Add("DeckButton", "牌组", 0, () => OpenInventory(false));
+            Add("RelicsButton", "遗物", 1, () => OpenInventory(true));
+
+            void Add(string name, string title, int offset, UnityEngine.Events.UnityAction open)
+            {
+                var button = Instantiate(template, parent);
+                button.name = name;
+                var rect = (RectTransform)button.transform;
+                rect.anchorMin = rect.anchorMax = anchor;
+                rect.sizeDelta = new Vector2(84, 52);
+                rect.anchoredPosition = center + Vector2.right * (offset * 96);
+                var label = button.GetComponentInChildren<TMP_Text>(true);
+                label.text = title;
+                label.fontSize = 22;
+                button.onClick = new Button.ButtonClickedEvent();
+                button.onClick.AddListener(open);
+            }
+        }
+
+        private void OpenInventory(bool relics)
+        {
+            if (_inventory == null)
+            {
+#if UNITY_EDITOR
+                // 场景已打开时导入新预制体，编辑器内存中的引用可能尚未随磁盘场景更新。
+                if (_inventoryPrefab == null)
+                {
+                    var asset = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/InventoryOverlay.prefab");
+                    if (asset != null) _inventoryPrefab = asset.GetComponent<InventoryView>();
+                }
+#endif
+                if (_inventoryPrefab == null)
+                {
+                    Debug.LogError("[GameUi] 无法打开牌组与遗物面板，请检查 InventoryOverlay 预制体及 InventoryView 组件。", this);
+                    return;
+                }
+
+                _inventory = Instantiate(_inventoryPrefab, _mapPageView.GetComponentInParent<Canvas>(true).transform);
+            }
+
+            _inventory.Show(relics, useClinic =>
+            {
+                _campMode = useClinic ? CampPageMode.ClinicRelic : CampPageMode.FreeUpgrade;
+                ShowCampPage("");
+            });
+        }
+
+        private void OpenFormation()
+        {
+            if (_formation == null)
+                _formation = Instantiate(_formationPrefab, _mapPageView.GetComponentInParent<Canvas>(true).transform);
+            string newId = RunSession.CanEditFormation ? RunSession.NewPartnerId : null;
+            _formation.Show(newId, () =>
+            {
+                if (RunSession.CurrentState == GameState.Camp) RefreshCampButtons();
+            });
+            if (newId != null) RunSession.AcknowledgeNewPartner();
         }
 
         private void BindButtons()
@@ -211,6 +283,8 @@ namespace OneJourney.Core
 
         private void HidePrefabPages()
         {
+            if (_formation != null) _formation.Close();
+            if (_inventory != null) _inventory.Close();
             if (_battleView != null) _battleView.Hide();
             if (_mapPageView != null) _mapPageView.gameObject.SetActive(false);
             if (_eventPageView != null) _eventPageView.gameObject.SetActive(false);
@@ -379,6 +453,8 @@ namespace OneJourney.Core
             {
                 ApplyAccessibilityScope();
                 _tutorialCoordinator?.EnqueueForState(RunSession.CurrentState);
+                if (RunSession.CurrentState == GameState.Map && RunSession.NewPartnerId != null && _formationPrefab != null)
+                    OpenFormation();
             }
         }
 
@@ -845,10 +921,6 @@ namespace OneJourney.Core
             {
                 RenderCampUpgradeCards();
             }
-            else if (_campMode == CampPageMode.DeckView)
-            {
-                RenderCampDeck();
-            }
             else
             {
                 RenderCampSelectionPrompt();
@@ -906,7 +978,7 @@ namespace OneJourney.Core
                 "查看当前战役牌组 · " + (RunSession.CampaignDeck != null ? RunSession.CampaignDeck.Count : 0) + " 张",
                 RunSession.CampaignDeck == null, new Color(0.25f, 0.34f, 0.48f));
             if (RunSession.CampaignDeck != null)
-                deck.GetComponent<Button>().onClick.AddListener(() => { _campMode = CampPageMode.DeckView; ShowCampPage(""); });
+                deck.GetComponent<Button>().onClick.AddListener(() => OpenInventory(false));
 
             var leave = MakeCampFacilityButton("离开营地", RunSession.UsedCampAction == CampAction.None
                 ? "尚未行动，离开后本次机会失效" : "返回区域地图，继续旅程", false,
@@ -965,9 +1037,10 @@ namespace OneJourney.Core
 
             if (RunSession.HasRelic("R04"))
             {
-                bool available = RunSession.RelicClinicAvailable;
+                bool available = RunSession.CanUseRelicClinic;
                 var relic = MakeCampFacilityButton("医师药箱（遗物）",
-                    available ? "本区域可使用一次\n选择队员移除疾病或疲劳" : "本区域已经使用",
+                    available ? "本区域可使用一次\n选择队员移除疾病或疲劳"
+                        : RunSession.RelicClinicAvailable ? "暂无队员需要治疗" : "本区域已经使用",
                     !available, new Color(0.48f, 0.38f, 0.20f));
                 if (available)
                     relic.GetComponent<Button>().onClick.AddListener(() => { _campMode = CampPageMode.ClinicRelic; ShowCampPage(""); });
@@ -992,7 +1065,6 @@ namespace OneJourney.Core
                 case CampPageMode.ClinicTown: return "医馆服务";
                 case CampPageMode.ClinicRelic: return "医师药箱";
                 case CampPageMode.FreeUpgrade: return "铁匠铺 · 免费升级";
-                case CampPageMode.DeckView: return "战役牌组";
                 default: return RunSession.UsedCampAction == CampAction.None
                     ? "免费行动 · 四选一     |     设施与建筑"
                     : "本次行动已用     |     设施与建筑";
@@ -1013,15 +1085,22 @@ namespace OneJourney.Core
 
         private void RenderCampTeamRoster()
         {
-            MakeCampTeamCard("PLAYER", "旅人", $"主角 · HP {RunSession.PlayerHp}/{RunSession.PlayerMaxHp}",
-                true, RunSession.PlayerFatigue, RunSession.PlayerDisease);
+            var ids = PartnerRoster.FormationIds();
+            foreach (var p in PartnerRoster.All)
+                if (p.IsRecruited && !p.IsInActiveTeam) ids.Add(p.Def.Id);
 
-            foreach (var partner in PartnerRoster.All)
+            for (int i = 0; i < ids.Count; i++)
             {
-                if (!partner.IsRecruited) continue;
-                string position = partner.IsAlive
-                    ? (partner.IsInActiveTeam ? "上阵" : "后备")
-                    : "阵亡";
+                string position = i == 0 ? "前排" : "第 " + (i + 1) + " 位";
+                if (ids[i] == PartnerRoster.PlayerId)
+                {
+                    MakeCampTeamCard(ids[i], "旅人", $"{position} · 主角 · HP {RunSession.PlayerHp}/{RunSession.PlayerMaxHp}",
+                        true, RunSession.PlayerFatigue, RunSession.PlayerDisease);
+                    continue;
+                }
+
+                var partner = PartnerRoster.Find(ids[i]);
+                if (!partner.IsInActiveTeam) position = partner.IsAlive ? "后备" : "阵亡";
                 string detail = position + " · " + partner.Def.Role
                     + " · HP " + partner.CurrentHp + "/" + partner.EffectiveMaxHp
                     + " · 忠诚 " + partner.Loyalty;
@@ -1109,31 +1188,6 @@ namespace OneJourney.Core
         }
 
         /// <summary>营地牌组管理：右侧设施区列出战役牌组全部卡牌（含数量）与升级标记。</summary>
-        private void RenderCampDeck()
-        {
-            if (RunSession.CampaignDeck != null)
-            {
-                var counts = new Dictionary<string, int>();
-                foreach (var id in RunSession.CampaignDeck.Cards)
-                {
-                    counts.TryGetValue(id, out int count);
-                    counts[id] = count + 1;
-                }
-
-                foreach (var pair in counts)
-                {
-                    var card = CardCatalog.Find(pair.Key);
-                    string upgraded = RunSession.CampaignDeck.UpgradedCards.Contains(pair.Key) ? " · 已升级 ★" : "";
-                    MakeCampFacilityButton(
-                        (card != null ? card.DisplayName : pair.Key) + " ×" + pair.Value,
-                        (card != null ? card.EffectText : pair.Key) + upgraded, true,
-                        new Color(0.24f, 0.30f, 0.39f));
-                }
-            }
-
-            AddCampBackButton();
-        }
-
         private void AddCampBackButton()
         {
             var back = MakeCampFacilityButton("返回设施列表", "返回营地主界面", false,
@@ -1239,7 +1293,7 @@ namespace OneJourney.Core
                         EventOptionBadge(option),
                         option.Label,
                         EventOptionConditionText(option),
-                        string.IsNullOrEmpty(option.ResultText) ? "继续事件" : option.ResultText,
+                        RunSession.EventResultPreview(option),
                         block,
                         EventOptionColor(option));
                     if (block == null)
@@ -1580,9 +1634,9 @@ namespace OneJourney.Core
             string ambush = jungle ? "伏匪+毒丝蛛" : "路匪+野犬";
             string hint = "风险 " + RunSession.Risk + "/" + GameStartParameters.RiskThreshold
                 + "  ·  " + riskGain
-                + "  ·  精英节点额外 +1"
-                + "  ·  达到上限触发危机伏击（" + ambush + "，按精英奖励）";
-            if (RunSession.AmbushPending) hint += "  ·  危机伏击将在下一次移动触发";
+                + "  ·  精英额外 +1"
+                + "  ·  满值触发伏击（" + ambush + "，精英奖励）";
+            if (RunSession.AmbushPending) hint = $"下次移动触发危机伏击（{ambush}，精英奖励）  ·  风险 {RunSession.Risk}/{GameStartParameters.RiskThreshold}";
             return hint;
         }
 
