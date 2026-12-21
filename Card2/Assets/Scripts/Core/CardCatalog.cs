@@ -27,6 +27,35 @@ namespace OneJourney.Core
             return def;
         }
 
+        private static readonly Dictionary<string, CardDef> Upgrades = new Dictionary<string, CardDef>();
+
+        public static CardDef ForCampaign(string id)
+        {
+            return RunSession.CampaignDeck?.UpgradedCards.Contains(id) == true ? Upgraded(id) : Find(id);
+        }
+
+        public static CardDef Upgraded(string id)
+        {
+            if (Upgrades.TryGetValue(id, out var result)) return result;
+            var original = Find(id);
+            if (original == null) return null;
+            var rule = System.Array.Find(JourneyRules.Current.Upgrades, entry => entry.Id == id);
+            result = Card(id, original.DisplayName, original.Cost, original.TargetType, original.Rarity,
+                original.SourceText, rule.Text, original.Description);
+            result.Effects.AddRange(original.Effects);
+            for (int i = 0; i < rule.Amounts.Length; i++)
+            {
+                int index = rule.Index + i;
+                var effect = result.Effects[index];
+                if (rule.SecondParameter) effect.P1 = rule.Amounts[i];
+                else effect.P0 = rule.Amounts[i];
+                if (effect.Type == CardEffectType.SupplyFood) effect.P1 = rule.RelieveFatigue;
+                result.Effects[index] = effect;
+            }
+            Upgrades.Add(id, result);
+            return result;
+        }
+
         public static bool Exists(string id)
         {
             EnsureBuilt();

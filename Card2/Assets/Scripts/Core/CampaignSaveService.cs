@@ -400,6 +400,14 @@ namespace OneJourney.Core
             if (!ValidateIds(data.BuildingIds, "建筑", id => BuildingCatalog.Find(id) != null, out issue)) return false;
             if (!ValidateIds(data.EventFlags, "事件标记", id => EventCatalog.Find(id) != null, out issue)) return false;
             if (data.Flags == null) return Fail("战役标记缺失", out issue);
+            if (data.HasLoadout)
+            {
+                issue = CampaignDeck.ValidateActive(data.Deck.Cards, data.ActiveCards);
+                if (issue != null) return false;
+                if (!ValidateIds(data.EquippedRelicIds, "装备遗物", data.RelicIds.Contains, out issue)) return false;
+                if (data.EquippedRelicIds.Count > RunSession.SlotsFor(data.Flags.GrasslandBossDefeated))
+                    return Fail("遗物装备超过槽位数量", out issue);
+            }
             if (!Enum.IsDefined(typeof(CampAction), data.Flags.UsedCampAction))
                 return Fail("营地行动标记无效", out issue);
             if (!ValidateMap(data.Map, out issue)) return false;

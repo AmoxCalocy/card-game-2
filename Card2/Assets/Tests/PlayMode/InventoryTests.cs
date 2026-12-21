@@ -135,6 +135,7 @@ namespace OneJourney.Tests.PlayMode
             foreach (var relic in RelicCatalog.All) RunSession.AddRelic(relic.Id);
             RunSession.SetPlayerFatigueForTest(1);
             RunSession.SetBossDefeatedForTest(true);
+            Assert.IsTrue(RunSession.TryApplyLoadout(RunSession.CampaignDeck.Active, new[] { "R02", "R04" }, out var issue), issue);
             RunSession.SetMaterialsForTest(8);
             RunSession.SetWealthForTest(60);
             RunSession.SetReputationForTest(10);
@@ -180,7 +181,8 @@ namespace OneJourney.Tests.PlayMode
             Assert.AreEqual(CampAction.None, RunSession.UsedCampAction);
             Click("DeckButton");
             yield return null;
-            Assert.IsFalse(View.transform.Find("Panel/Service").gameObject.activeInHierarchy);
+            Assert.IsTrue(View.transform.Find("Panel/Service").gameObject.activeInHierarchy);
+            StringAssert.Contains("15 财富", Label("Service/Text"));
             StringAssert.Contains("已升级", Label("Items/Item1/Status"));
             Click("Panel/Close");
         }
@@ -218,6 +220,8 @@ namespace OneJourney.Tests.PlayMode
             var hand = CombatManager.Deck.Hand.ToArray();
             Click("TopBar/DeckButton");
             yield return null;
+            Assert.IsFalse(View.transform.Find("Panel/Items/Item1/Remove").gameObject.activeInHierarchy);
+            Assert.IsFalse(View.transform.Find("Panel/Apply").gameObject.activeInHierarchy);
             StringAssert.Contains("手牌 4/7", Label("Hint"));
             Assert.IsFalse(View.transform.Find("Panel/Service").gameObject.activeInHierarchy);
             CheckText();
@@ -228,6 +232,79 @@ namespace OneJourney.Tests.PlayMode
             yield return null;
             Assert.AreEqual("本场已触发", Label("Items/Item1/Status"));
             Click("Panel/Close");
+        }
+
+        [UnityTest]
+        public IEnumerator ApplyLoadout_Map_CancelOrSaveBothTabs()
+        {
+            RunSession.StartNewGame(24680);
+            RunSession.CampaignDeck.AddCard("C02");
+            RunSession.AddRelic("R03");
+            RunSession.AddRelic("R04");
+            RunSession.AddRelic("R06");
+            Assert.IsTrue(RunSession.SaveMapCheckpoint(out var issue), issue);
+            RunSession.Reset();
+            Click("Button_继续游戏");
+            yield return null;
+            Click("DeckButton");
+            yield return null;
+            Click("Items/Item1/Remove");
+            yield return null;
+            Click("Panel/Close");
+            yield return null;
+            Assert.AreEqual(11, RunSession.CampaignDeck.Active.Count);
+            Click("DeckButton");
+            yield return null;
+            Click("Items/Item1/Remove");
+            yield return null;
+            Click("Panel/Scope");
+            yield return null;
+            Click("Panel/Scope");
+            yield return null;
+            StringAssert.Contains("剑击", Label("Items/Item1/Name"));
+            CheckText();
+            Click("Panel/RelicTab");
+            yield return null;
+            StringAssert.Contains("琥珀护符", Label("Slot1/Text"));
+            StringAssert.Contains("未解锁", Label("Slot3/Text"));
+            Click("Panel/Slot1");
+            yield return null;
+            Click("Items/Item3/Add");
+            yield return null;
+            CheckText();
+            Click("Panel/Apply");
+            yield return null;
+            Assert.IsNull(View);
+            Assert.AreEqual(10, RunSession.CampaignDeck.Active.Count);
+            CollectionAssert.AreEqual(new[] { "R04", "R06" }, RunSession.EquippedRelics);
+        }
+
+        [UnityTest]
+        public IEnumerator DeleteCard_Camp_ConfirmOnceChargesOnlyOnce()
+        {
+            RunSession.StartNewGame(24680);
+            RunSession.CampaignDeck.AddCard("C02");
+            RunSession.TryMoveToNode(RegionMap.ReachableNext().First(i => RegionMap.Nodes[i].Type == NodeType.Camp));
+            RunSession.Reset();
+            Click("Button_继续游戏");
+            yield return null;
+            Click("DeckButton");
+            yield return null;
+            Click("Panel/Delete");
+            yield return null;
+            CheckText();
+            Click("Items/Item1/Add");
+            yield return null;
+            Click("CancelButton");
+            yield return null;
+            Assert.AreEqual(30, RunSession.Wealth);
+            Click("Items/Item1/Add");
+            yield return null;
+            Click("ConfirmButton");
+            yield return null;
+            Assert.AreEqual(20, RunSession.Wealth);
+            Assert.AreEqual(3, RunSession.CampaignDeck.Cards.Count(id => id == "C01"));
+            Assert.AreEqual(CampAction.None, RunSession.UsedCampAction);
         }
 
         private static InventoryView View => UnityEngine.Object.FindObjectOfType<InventoryView>();

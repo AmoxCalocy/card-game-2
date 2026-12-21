@@ -7,7 +7,7 @@ using UnityEngine.UI;
 
 namespace OneJourney.Core
 {
-    /// <summary>战役牌组与遗物的浏览窗口。筛选、排序和翻页仅作用于展示副本。</summary>
+    /// <summary>战役牌组与遗物共用草稿。仅确认时向会话提交，浏览不影响牌堆。</summary>
     public sealed class InventoryView : MonoBehaviour
     {
         private const int PageSize = 8;
@@ -20,11 +20,21 @@ namespace OneJourney.Core
         private RectTransform _panel;
         private readonly Button[] _filters = new Button[CardFilters.Length];
         private readonly Transform[] _rows = new Transform[PageSize];
+        private Button[] _slots;
         private bool _relics;
         private int _filter;
         private int _sort;
         private int _page;
         private Action<bool> _openService;
+        private Action<string> _applied;
+        private List<string> _active;
+        private List<string> _equipped;
+        private int _scope;
+        private bool _deleting;
+        private string _notice;
+        private bool Dirty => RunSession.CanEditInventory &&
+            (!_active.SequenceEqual(RunSession.CampaignDeck.Active) || !_equipped.SequenceEqual(RunSession.EquippedRelics));
+        private static JourneyRules Rules => JourneyRules.Current;
 
         private void Awake()
         {
@@ -53,6 +63,30 @@ namespace OneJourney.Core
                 _filters[i] = button;
             }
 
+            MakeButton(_panel, "Apply", 984, 819, 230, 56, "确认调整", Apply);
+            MakeButton(_panel, "Delete", 342, 819, 182, 56, "永久删牌", () =>
+            {
+                _deleting = !_deleting;
+                _notice = null;
+                Refresh();
+            });
+            MakeButton(_panel, "Scope", 968, 165, 200, 48, "", () =>
+            {
+                _scope = (_scope + 1) % 3;
+                _filter = _page = 0;
+                Refresh();
+            });
+            _slots = new Button[Rules.UnlockedSlots];
+            int slotWidth = 912 / _slots.Length;
+            for (int i = 0; i < _slots.Length; i++)
+            {
+                int index = i;
+                _slots[i] = MakeButton(_panel, "Slot" + (i + 1), 536 + i * slotWidth, 165, slotWidth - 12, 48, "", () =>
+                {
+                    _equipped.RemoveAt(index);
+                    DraftChanged();
+                });
+            }
             var item = _panel.Find("Items/Item");
             for (int i = 0; i < PageSize; i++)
             {
@@ -60,11 +94,82 @@ namespace OneJourney.Core
                 row.name = "Item" + (i + 1);
                 row.anchoredPosition = new Vector2(i % 2 * 704, -(i / 2) * 140);
                 _rows[i] = row;
+                Resize(row, "Name", 125, 9, 215, 39);
+                Resize(row, "Status", 333, 10, 211, 36);
+                Resize(row, "Effect", 125, 49, 408, 72);
+                MakeButton(row, "Add", 550, 12, 122, 48, "", null);
+                MakeButton(row, "Remove", 550, 68, 122, 48, "", null);
             }
         }
 
-        public void Show(bool relics, Action<bool> openService)
+        private static void Resize(Transform root, string path, int x, int y, int width, int height)
         {
+            var text = root.Find(path).GetComponent<TMP_Text>();
+            text.rectTransform.anchoredPosition = new Vector2(x, -y);
+            text.rectTransform.sizeDelta = new Vector2(width, height);
+            text.enableAutoSizing = true;
+            text.fontSizeMax = text.fontSize;
+            text.fontSizeMin = 15;
+        }
+
+        private Button MakeButton(Transform parent, string name, int x, int y, int width, int height,
+            string caption, UnityEngine.Events.UnityAction action)
+        {
+            var button = Instantiate(ButtonAt("Filters/Filter"), parent);
+            button.name = name;
+            var rect = (RectTransform)button.transform;
+            rect.anchoredPosition = new Vector2(x, -y);
+            rect.sizeDelta = new Vector2(width, height);
+            Resize(rect, "Text", 0, 0, width, height);
+            Label(rect, "Text", caption);
+            if (action != null) button.onClick.AddListener(action);
+            button.gameObject.SetActive(true);
+            return button;
+        }
+
+        private void Apply()
+        {
+            if (!Dirty) return;
+            if (RunSession.TryApplyLoadout(_active, _equipped, out string result))
+            {
+                Close();
+                _applied(result);
+                return;
+            }
+            _notice = result;
+            Refresh();
+        }
+
+        private void RequestDelete(string id)
+        {
+            var deck = RunSession.CampaignDeck;
+            if (Dirty || !RunSession.CanEditInventory || RunSession.CurrentState != GameState.Camp) return;
+            var preview = deck.Clone();
+            if (!preview.RemoveCard(id)) return;
+            var extra = preview.CloneCardList();
+            foreach (var active in deck.Active) extra.Remove(active);
+            string replacement = extra.Count == 0 ? "" : "\n将自动补入 " + CardCatalog.Find(extra[0]).DisplayName;
+            var name = CardCatalog.Find(id).DisplayName;
+            var detail = $"永久移除 1 张《{name}》，同名优先移除备用。\n花费 {Rules.DeletePrice} 财富，当前 {RunSession.Wealth}。"
+                + $"\n剩余 {preview.Count} 张，出战 {preview.Active.Count} 张。" + replacement;
+            if (AccessibilityInputController.Instance?.RequestConfirmation("确认永久删牌", detail, "确认删牌", () =>
+            {
+                string result = RunSession.CampCardService(id, true);
+                Close();
+                _applied(result);
+            }) != true)
+            {
+                _notice = "无法打开确认窗口，未扣费";
+                Refresh();
+            }
+        }
+
+        public void Show(bool relics, Action<bool> openService, Action<string> applied)
+        {
+            _active = RunSession.CampaignDeck?.CloneCardList() ?? new List<string>();
+            _equipped = new List<string>(RunSession.EquippedRelics);
+            _applied = applied;
+            _scope = 0;
             _openService = openService;
             gameObject.SetActive(true);
             transform.SetAsLastSibling();
@@ -91,6 +196,8 @@ namespace OneJourney.Core
 
         private void SwitchTab(bool relics)
         {
+            _notice = null;
+            _deleting = false;
             _relics = relics;
             _filter = 0;
             _page = 0;
@@ -99,10 +206,10 @@ namespace OneJourney.Core
 
         private bool ServiceAvailable()
         {
-            if (RunSession.CurrentState != GameState.Camp) return false;
+            if (RunSession.CurrentState != GameState.Camp || Dirty || _deleting || !RunSession.CanEditInventory) return false;
             if (_relics) return RunSession.CanUseRelicClinic;
             var deck = RunSession.CampaignDeck;
-            return RunSession.FreeUpgradePending && deck != null && deck.Cards.Any(id => !deck.UpgradedCards.Contains(id));
+            return RunSession.HasBuilding("B03") && deck.Cards.Any(id => !deck.UpgradedCards.Contains(id));
         }
 
         private void OpenService()
@@ -119,11 +226,24 @@ namespace OneJourney.Core
             ButtonAt("Sort").gameObject.SetActive(!_relics);
             bool service = ServiceAvailable();
             ButtonAt("Service").gameObject.SetActive(service);
-            _panel.Find("Footer").gameObject.SetActive(!service);
-            Label(_panel, "Service/Text", _relics ? "医师药箱 · 选择队员" : "铁匠铺 · 选择升级卡牌");
+            bool camp = RunSession.CurrentState == GameState.Camp && RunSession.CanEditInventory;
+            bool delete = camp && !_relics && !Dirty;
+            ButtonAt("Scope").gameObject.SetActive(!_relics);
+            ButtonAt("Delete").gameObject.SetActive(delete);
+            Label(_panel, "Delete/Text", _deleting ? "退出删牌" : "永久删牌");
+            _panel.Find("Footer").gameObject.SetActive(!service && !delete);
+            Label(_panel, "Service/Text", _relics ? "医师药箱 · 选择队员" :
+                RunSession.FreeUpgradePending ? "铁匠铺 · 首次免费" : $"铁匠铺 · {RunSession.UpgradeCost} 财富");
+            ButtonAt("Service").interactable = _relics || RunSession.Wealth >= RunSession.UpgradeCost;
+            Label(_panel, "Close/Text", Dirty ? "取消调整" : "关闭");
+            ButtonAt("Apply").gameObject.SetActive(RunSession.CanEditInventory && !_deleting);
+            ButtonAt("Apply").interactable = Dirty;
+            ButtonAt("Apply").image.color = Dirty ? Selected : Normal;
 
+            foreach (var slot in _slots) slot.gameObject.SetActive(_relics);
             if (_relics) RenderRelics();
             else RenderDeck();
+            if (!string.IsNullOrEmpty(_notice)) Label(_panel, "Hint", _notice);
             AccessibilityInputController.Instance?.RefreshModalScope(gameObject);
         }
 
@@ -145,49 +265,117 @@ namespace OneJourney.Core
         private void RenderDeck()
         {
             var deck = RunSession.CampaignDeck;
-            var cards = deck == null ? new List<CardDef>() : deck.Cards.Select(CardCatalog.Find).ToList();
+            var reserve = deck == null ? new List<string>() : new List<string>(deck.Cards);
+            foreach (var id in _active) reserve.Remove(id);
+            var ids = _scope == 1 ? _active : _scope == 2 ? reserve : deck?.Cards ?? new List<string>();
+            var cards = ids.Select(CardCatalog.ForCampaign).ToList();
+            Label(_panel, "Scope/Text", _scope == 0 ? "范围 · 全部" : _scope == 1 ? "范围 · 出战" : "范围 · 备用");
+            if (_filter != 0 && !cards.Any(c => c.RoleName == CardFilters[_filter])) _filter = 0;
             SetFilters(CardFilters, cards.Select(c => c.RoleName));
             var groups = cards.GroupBy(c => c.Id).Where(g => _filter == 0 || g.First().RoleName == CardFilters[_filter]);
             if (_sort == 1) groups = groups.OrderBy(g => g.First().Cost);
             if (_sort == 2) groups = groups.OrderByDescending(g => g.First().Cost);
             var visible = groups.ToList();
-            int upgraded = cards.Count(c => deck.UpgradedCards.Contains(c.Id));
-            Label(_panel, "Summary", $"共 {cards.Count} / {GameStartParameters.MaxDeckSize} 张    ·    已升级 {upgraded} 张");
+            var average = _active.Count == 0 ? 0 : _active.Average(id => CardCatalog.Find(id).Cost);
+            Label(_panel, "Summary", $"共 {deck?.Count ?? 0} / {GameStartParameters.MaxDeckSize} 张    ·    出战 {_active.Count}/{Rules.ActiveLimit}    ·    备用 {reserve.Count}/{Rules.ReserveLimit}    ·    平均费用 {average:0.0}");
             Label(_panel, "Sort/Text", "排序 · " + SortNames[_sort]);
             var battle = CombatManager.Deck;
             string hint = RunSession.CurrentState == GameState.Combat && battle != null
-                ? $"本场战斗    手牌 {battle.HandSize}/{GameStartParameters.MaxHandSize}    抽牌堆 {battle.DrawPileCount}    弃牌堆 {battle.DiscardPileCount}    耗尽 {battle.ExhaustedCount}    ·    下方展示完整战役牌组"
-                : "同名卡合并显示。排序不会改变抽牌顺序。可通过事件移除非初始卡，或在事件和铁匠铺升级卡牌。";
+                ? $"本场战斗    手牌 {battle.HandSize}/{GameStartParameters.MaxHandSize}    抽牌堆 {battle.DrawPileCount}    弃牌堆 {battle.DiscardPileCount}    耗尽 {battle.ExhaustedCount}"
+                : RunSession.CanEditInventory
+                    ? $"出战 {GameStartParameters.MinDeckSize} 至 {Rules.ActiveLimit} 张。新卡优先出战，同名上限 {Rules.CopyLimit} 张（初始牌除外）。可先移出再加入，确认后保存。"
+                    : "当前仅可查看，回到地图或营地后可调整出战。";
+            if (_deleting)
+                hint = $"永久删牌 · 每张 {Rules.DeletePrice} 财富，当前 {RunSession.Wealth}。至少保留 {GameStartParameters.MinDeckSize} 张，同名优先删备用。";
+            else if (Dirty) hint = CampaignDeck.ValidateActive(deck.Cards, _active) ?? "调整尚未保存。确认会同时保存牌组和遗物，取消放弃全部调整。";
             Label(_panel, "Hint", hint);
-            Label(_panel, "Footer", RunSession.FreeUpgradePending ? "铁匠铺有一次升级机会，入营后可用。" : "初始卡无法通过事件移除。");
-            SetPage(visible.Count, "暂无战役卡牌");
+            Label(_panel, "Footer", Dirty ? "关闭或 Esc 放弃两页的修改。" : "只抽出战牌，排序不影响战斗。");
+            SetPage(visible.Count, _scope == 2 ? "暂无备用牌" : "暂无卡牌");
             for (int i = 0; i < PageSize && _page * PageSize + i < visible.Count; i++)
             {
                 var group = visible[_page * PageSize + i];
                 var card = group.First();
+                int count = _active.Count(id => id == card.Id);
+                int spare = reserve.Count(id => id == card.Id);
                 string status = card.RoleName + " · " + card.RarityName;
                 if (CampaignDeck.IsInitialLockedCard(card.Id)) status += " · 初始";
                 if (deck.UpgradedCards.Contains(card.Id)) status += " · 已升级";
                 SetRow(_rows[i], card.Cost.ToString(), "能量", card.DisplayName + " ×" + group.Count(),
-                    status, card.EffectText, RoleColor(card.RoleName));
+                    status, $"<color=#E9BD5A>出战 {count}   备用 {spare}</color>\n" + card.EffectText, RoleColor(card.RoleName));
+                var id = card.Id;
+                RowButton(i, "Add", _deleting ? "永久删除" : "加入出战",
+                    _deleting ? deck.Count > GameStartParameters.MinDeckSize && RunSession.Wealth >= Rules.DeletePrice : spare > 0,
+                    () =>
+                    {
+                        if (_deleting)
+                        {
+                            RequestDelete(id);
+                            return;
+                        }
+                        _active.Add(id);
+                        DraftChanged();
+                    });
+                RowButton(i, "Remove", "移至备用", count > 0, () =>
+                {
+                    _active.Remove(id);
+                    DraftChanged();
+                }, !_deleting);
             }
+        }
+
+        private void RowButton(int index, string name, string caption, bool enabled,
+            UnityEngine.Events.UnityAction action, bool show = true)
+        {
+            var button = _rows[index].Find(name).GetComponent<Button>();
+            button.gameObject.SetActive(show && RunSession.CanEditInventory);
+            button.interactable = enabled;
+            button.image.color = enabled ? Selected : Normal;
+            Label(button.transform, "Text", caption);
+            button.onClick.RemoveAllListeners();
+            if (action != null) button.onClick.AddListener(action);
+        }
+
+        private void DraftChanged()
+        {
+            _notice = null;
+            Refresh();
         }
 
         private void RenderRelics()
         {
+            for (int i = 0; i < _slots.Length; i++)
+            {
+                bool filled = i < _equipped.Count;
+                _slots[i].interactable = filled && RunSession.CanEditInventory;
+                _slots[i].image.color = filled ? Selected : Normal;
+                string title = filled ? RelicCatalog.Find(_equipped[i]).DisplayName
+                    : i < RunSession.RelicSlots ? "空槽" : "未解锁";
+                Label(_slots[i].transform, "Text", $"{i + 1}  ·  {title}" + (_slots[i].interactable ? "  卸下" : ""));
+            }
             var owned = RunSession.Relics.Select(RelicCatalog.Find).Where(r => r != null).ToList();
             SetFilters(RelicFilters, owned.Select(Group));
             var visible = owned.Where(r => _filter == 0 || Group(r) == RelicFilters[_filter]).ToList();
-            Label(_panel, "Summary", $"持有 {owned.Count} 件    ·    {RunSession.RegionDisplayName()}");
-            Label(_panel, "Hint", "遗物获得后自动生效。医师药箱需要在营地选择一名队员使用。");
-            Label(_panel, "Footer", RunSession.RelicClinicAvailable && RunSession.CurrentState == GameState.Camp
-                ? "暂无队员需要治疗，药箱次数已保留。" : "每件遗物只能持有一件。");
+            string unlocked = RunSession.GrasslandBossDefeated ? "全部槽位已解锁" : "击败草原首领解锁第 " + Rules.UnlockedSlots + " 槽";
+            Label(_panel, "Summary", $"持有 {owned.Count} 件    ·    已装备 {_equipped.Count}/{RunSession.RelicSlots}    ·    {unlocked}");
+            Label(_panel, "Hint", !RunSession.CanEditInventory ? "当前仅可查看，回到地图或营地后可换装。" :
+                Dirty ? "确认会同时保存牌组和遗物。换装不重置区域使用次数。" :
+                "只有装备的遗物生效。槽满时先卸下再装备，换装不重置次数。医师药箱在营地使用。");
+            Label(_panel, "Footer", RunSession.RelicClinicAvailable && RunSession.CurrentState == GameState.Camp && !Dirty
+                ? "暂无队员需要治疗，药箱次数已保留。" : $"重复获得时转为 {Rules.DuplicateWealth} 财富。");
             SetPage(visible.Count, "尚未获得遗物\n可通过旅途事件、精英战和首领战获得。");
             for (int i = 0; i < PageSize && _page * PageSize + i < visible.Count; i++)
             {
                 var relic = visible[_page * PageSize + i];
-                SetRow(_rows[i], relic.DisplayName.Substring(0, 1), Group(relic), relic.DisplayName,
-                    RelicStatus(relic.Id), relic.EffectText, new Color32(221, 181, 116, 255));
+                bool equipped = _equipped.Contains(relic.Id);
+                SetRow(_rows[i], relic.DisplayName.Substring(0, 1), equipped ? "已装备" : "收藏", relic.DisplayName,
+                    equipped ? RelicStatus(relic.Id) : "未生效", Group(relic) + " · " + relic.EffectText,
+                    equipped ? new Color32(221, 181, 116, 255) : Normal);
+                RowButton(i, "Add", equipped ? "卸下" : "装备", equipped || _equipped.Count < RunSession.RelicSlots, () =>
+                {
+                    if (!_equipped.Remove(relic.Id)) _equipped.Add(relic.Id);
+                    DraftChanged();
+                });
+                RowButton(i, "Remove", "", false, null, false);
             }
         }
 
@@ -220,7 +408,8 @@ namespace OneJourney.Core
                 case "R02": return RunSession.RelicCampFoodUsed ? "本区域已触发" : "下次入营触发";
                 case "R03": return combat ? "本场已触发" : "开战时触发";
                 case "R04":
-                    if (!RunSession.RelicClinicAvailable) return "本区域已使用";
+                    if (RunSession.RelicClinicUsed) return "本区域已使用";
+                    if (!RunSession.IsEquipped(id)) return "待确认装备";
                     return RunSession.CurrentState == GameState.Camp && !RunSession.CanUseRelicClinic
                         ? "暂无治疗目标" : "本区域可用";
                 case "R05": return RunSession.RelicEventWealthUsed ? "本区域已触发" : "本区域待触发";

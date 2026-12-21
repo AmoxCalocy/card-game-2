@@ -100,8 +100,8 @@ namespace OneJourney.Core
                 RunRecord.Log(RecordCategory.General, "士气触发，伤害 +" + bonus);
             }
 
-            // R06 狼牙坠饰：每场战斗中首次造成普通伤害时该次伤害 +3（与士气可叠加；需持有遗物）
-            if (fromPlayer && RunSession.HasRelic("R06") && !CombatManager.RelicWolfUsedThisCombat)
+            // R06 狼牙坠饰：每场战斗中首次造成普通伤害时该次伤害 +3（与士气可叠加；需装备遗物）
+            if (fromPlayer && RunSession.IsEquipped("R06") && !CombatManager.RelicWolfUsedThisCombat)
             {
                 CombatManager.RelicWolfUsedThisCombat = true;
                 amount += RelicWolfBonus;
@@ -200,27 +200,10 @@ namespace OneJourney.Core
                 return "手牌索引无效";
 
             string cardId = CombatManager.Deck.Hand[handIndex];
-            var card = CardCatalog.Find(cardId);
+            var card = CardCatalog.ForCampaign(cardId);
             if (card == null) return "找不到卡牌定义：" + cardId;
 
-            // 费用计算（含减费）
-            int actualCost = card.Cost;
-
-            // R07 指挥旗：每场战斗中首次打出的战术卡（C25-C32）费用 -1，最低为 0
-            if (!CombatManager.RelicFlagUsedThisCombat && IsTacticalCard(cardId) && actualCost > 0)
-            {
-                CombatManager.RelicFlagUsedThisCombat = true;
-                actualCost--;
-                RunRecord.Log(RecordCategory.General, "遗物指挥旗触发，战术卡费用 -1");
-            }
-
-            if (CombatManager.CostReductionRemaining > 0)
-            {
-                int reduction = System.Math.Min(actualCost, CombatManager.CostReductionRemaining);
-                actualCost -= reduction;
-                CombatManager.CostReductionRemaining -= reduction;
-            }
-
+            int actualCost = EffectiveCost(card, out bool useFlag, out int reduction);
             if (!CombatManager.SpendEnergy(actualCost))
                 return "能量不足（需要 " + actualCost + "，当前 " + CombatManager.Energy + "）";
 
@@ -232,6 +215,13 @@ namespace OneJourney.Core
                 CombatManager.RefundEnergy(actualCost);
                 return "无合法目标：" + issue;
             }
+
+            if (useFlag)
+            {
+                CombatManager.RelicFlagUsedThisCombat = true;
+                RunRecord.Log(RecordCategory.General, "遗物指挥旗触发，战术卡费用 -1");
+            }
+            CombatManager.CostReductionRemaining -= reduction;
 
             // 从手牌移除（暂存，结算后加入对应区域）
             CombatManager.Deck.ClearDrawNotice();
@@ -257,6 +247,15 @@ namespace OneJourney.Core
 
             RunRecord.Log(RecordCategory.General, "打出 " + card.DisplayName + "（" + cardId + "）");
             return string.Join("\n", texts);
+        }
+
+        public static int EffectiveCost(CardDef card, out bool useFlag, out int reduction)
+        {
+            useFlag = RunSession.IsEquipped("R07") && !CombatManager.RelicFlagUsedThisCombat
+                && IsTacticalCard(card.Id) && card.Cost > 0;
+            int cost = card.Cost - (useFlag ? 1 : 0);
+            reduction = cost > 0 && CombatManager.CostReductionRemaining > 0 ? 1 : 0;
+            return cost - reduction;
         }
 
         private static string DrawCards(int count)
@@ -285,7 +284,7 @@ namespace OneJourney.Core
                 bool met = false;
                 if (targets.Count > 0)
                 {
-                    var checkUnit = targets[0];
+                    var checkUnit = singleTarget ?? targets[0];
                     switch (eff.Condition)
                     {
                         case EffectCondition.TargetBleedGE2:
@@ -526,7 +525,7 @@ namespace OneJourney.Core
                 case CardEffectType.CostReduction:
                 {
                     CombatManager.CostReductionRemaining += eff.P0;
-                    return "下张牌费用 -" + eff.P0;
+                    return $"接下来 {eff.P0} 张牌各减 1 费";
                 }
 
                 case CardEffectType.Exhaust:
@@ -537,7 +536,8 @@ namespace OneJourney.Core
 
                 case CardEffectType.SupplyFood:
                 {
-                    // MVP：标记供战斗胜利后结算，暂记录日志
+                    CombatManager.BonusFood += eff.P0;
+                    CombatManager.FatigueRelief += eff.P1;
                     RunRecord.Log(RecordCategory.General, "补给标记：胜利后额外获得 " + eff.P0 + " 粮食");
                     return "胜利后 +" + eff.P0 + " 粮食";
                 }
@@ -592,8 +592,8 @@ namespace OneJourney.Core
                 case CardEffectType.PartnerDamage:
                 {
                     if (CombatManager.PlayerTeam == null || targets.Count == 0) return null;
-                    var enemy = targets[0];
-                    if (!enemy.IsAlive) return null;
+                    var enemy = singleTarget;
+                    if (enemy == null || !enemy.IsAlive) return null;
 
                     // 选第一个存活非主角伙伴
                     CombatUnit partner = null;
@@ -613,8 +613,8 @@ namespace OneJourney.Core
                 case CardEffectType.AllPartnerDamage:
                 {
                     if (CombatManager.PlayerTeam == null || targets.Count == 0) return null;
-                    var enemy = targets[0];
-                    if (!enemy.IsAlive) return null;
+                    var enemy = singleTarget;
+                    if (enemy == null || !enemy.IsAlive) return null;
 
                     int hitCount = 0;
                     foreach (var u in CombatManager.PlayerTeam)
@@ -669,8 +669,9 @@ namespace OneJourney.Core
                     if (eff.P0 == 0)
                     {
                         var self = CombatManager.PickDefaultTarget(CombatManager.PlayerTeam);
-                        if (self != null) self.AddArmor(5);
-                        return "应急：获得 5 护甲";
+                        int armor = eff.P1 > 0 ? eff.P1 : 5;
+                        if (self != null) self.AddArmor(armor);
+                        return $"应急：获得 {armor} 护甲";
                     }
                     else
                     {

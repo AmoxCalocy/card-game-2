@@ -80,6 +80,9 @@ namespace OneJourney.Core
 
         public static bool SharpenReady { get; internal set; }
 
+        public static int BonusFood { get; internal set; }
+        internal static int FatigueRelief { get; set; }
+
         // A2-22 遗物战斗级触发标记（每场战斗重置）
         /// <summary>R06 狼牙坠饰：本场战斗主角首次普通伤害加成已用。</summary>
         public static bool RelicWolfUsedThisCombat { get; set; }
@@ -125,6 +128,9 @@ namespace OneJourney.Core
                 return;
             }
 
+            BonusFood = FatigueRelief = 0;
+            RelicFlagUsedThisCombat = false;
+            RelicWolfUsedThisCombat = false;
             Phase = CombatPhase.Initializing;
 
             PlayerTeam = new List<CombatUnit>(playerUnits.Count);
@@ -156,7 +162,7 @@ namespace OneJourney.Core
         /// <summary>战斗开始遗物效果：R03 琥珀护符（全队 +3 护甲）；R08 不熄灯（首领战队伍 +2 士气）。</summary>
         private static void ApplyCombatStartRelics()
         {
-            if (RunSession.HasRelic("R03"))
+            if (RunSession.IsEquipped("R03"))
             {
                 foreach (var u in PlayerTeam)
                 {
@@ -169,7 +175,7 @@ namespace OneJourney.Core
                 RunRecord.Log(RecordCategory.General, "遗物琥珀护符：全队获得 3 护甲");
             }
 
-            if (RunSession.HasRelic("R08") && CurrentEncounterType == EncounterConfig.EncounterType.Boss)
+            if (RunSession.IsEquipped("R08") && CurrentEncounterType == EncounterConfig.EncounterType.Boss)
             {
                 AddMorale(2);
                 RunRecord.Log(RecordCategory.General, "遗物不熄灯：首领战开始，队伍获得 2 层士气");
@@ -458,6 +464,10 @@ namespace OneJourney.Core
 
                 // A2-16：战斗胜利后同步伙伴状态并生成奖励
                 PartnerRoster.SyncFromCombat(PlayerTeam);
+                var player = PlayerCharacter();
+                if (FatigueRelief > 0 && player != null)
+                    player.Fatigue = System.Math.Max(0, player.Fatigue - FatigueRelief);
+                FatigueRelief = 0;
                 RunSession.SyncPlayerFromCombat(PlayerTeam);
                 // A2-21：首领遭遇胜利解锁城镇建筑
                 if (CurrentEncounterType == EncounterConfig.EncounterType.Boss)
@@ -465,6 +475,8 @@ namespace OneJourney.Core
                 // A2-23：奖励按当前区域池生成（草原/密林）
                 RewardResolver.GenerateRewards(CurrentEncounterType, RunSession.RegionDisplayName());
                 // A2-20：资源奖励入账（来源/变化量/变化后总量入结算记录）
+                RewardResolver.PendingFood += BonusFood;
+                BonusFood = 0;
                 RunSession.ApplyCombatRewards();
                 RunRecord.Log(RecordCategory.General,
                     "奖励已生成：" + RewardResolver.PendingOptions.Count + " 张卡牌可选，财富 "
@@ -525,6 +537,7 @@ namespace OneJourney.Core
             SharpenReady = false;
             RelicWolfUsedThisCombat = false;
             RelicFlagUsedThisCombat = false;
+            BonusFood = FatigueRelief = 0;
             PlayerTeam = null;
             EnemyTeam = null;
             Deck = null;

@@ -18,7 +18,7 @@ namespace OneJourney.Core
             new RelicDef
             {
                 Id = "R01", DisplayName = "旅人罗盘",
-                EffectText = "进入地图时显示下一层全部节点类型；与 P03 不重复叠加（MVP 地图已显示全部节点，效果视为天然生效）"
+                EffectText = "选中节点时汇总下一层可达路线，与诺克斯不叠加"
             },
             new RelicDef
             {
@@ -33,7 +33,7 @@ namespace OneJourney.Core
             new RelicDef
             {
                 Id = "R04", DisplayName = "医师药箱",
-                EffectText = "每个区域第一次进入营地时，选择 1 名存活单位移除 1 层疾病或疲劳"
+                EffectText = "每区域可在营地为 1 名存活队员移除 1 层疾病或疲劳"
             },
             new RelicDef
             {

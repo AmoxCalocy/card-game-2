@@ -37,6 +37,20 @@ namespace OneJourney.Tests.EditMode
             return RunSession.ChooseEventOption(optionIndex);
         }
 
+        [Test]
+        public void ChooseEventOption_FullCollection_RejectsPurchaseButAllowsFreeExit()
+        {
+            foreach (var card in CardCatalog.All) RunSession.CampaignDeck.AddCard(card.Id);
+            Enter("E07");
+            StringAssert.Contains("牌组已满", RunSession.EventOptionBlockReason(RunSession.CurrentEvent.Options[1]));
+            Choose(2);
+            RunSession.SetFoodForTest(0);
+            Enter("E16");
+            Assert.IsNull(RunSession.EventOptionBlockReason(RunSession.CurrentEvent.Options[1]));
+            StringAssert.Contains("牌组已满", Choose(1));
+            Assert.AreEqual(30, RunSession.CampaignDeck.Count);
+        }
+
         private static PartnerState Partner(string id)
         {
             return PartnerRoster.Find(id);

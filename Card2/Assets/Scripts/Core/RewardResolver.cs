@@ -60,7 +60,8 @@ namespace OneJourney.Core
         {
             if (optionIndex < 0 || optionIndex >= _pending.Count) return null;
             var opt = _pending[optionIndex];
-            if (string.IsNullOrEmpty(opt.CardId)) return null;
+            if (string.IsNullOrEmpty(opt.CardId) || RunSession.CampaignDeck == null ||
+                !RunSession.CampaignDeck.AddCard(opt.CardId)) return null;
             _pending.RemoveAll(o => !string.IsNullOrEmpty(o.CardId)); // 只移除卡牌选项
             return opt.CardId;
         }
@@ -179,6 +180,8 @@ namespace OneJourney.Core
         private static void GenerateCardOptions(string region, int rareCount, int totalCount)
         {
             var pool = BuildRegionPool(region, commonOnly: rareCount == 0);
+            var deck = RunSession.CampaignDeck;
+            if (deck != null) pool.RemoveAll(card => deck.AddBlockReason(card.Id) != null);
 
             var rng = RunSession.Random;
             var selected = new List<CardDef>();

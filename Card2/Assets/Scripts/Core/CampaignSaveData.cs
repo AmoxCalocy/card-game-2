@@ -26,6 +26,9 @@ namespace OneJourney.Core
         public List<string> ActivePartnerIds;
         public int PlayerPosition; // 1 至队伍人数，旧存档缺少此字段时为 0。
         public List<string> RelicIds;
+        public bool HasLoadout;
+        public List<string> ActiveCards;
+        public List<string> EquippedRelicIds;
         public List<string> BuildingIds;
         public List<string> EventFlags;
         public CampaignFlagSaveData Flags;

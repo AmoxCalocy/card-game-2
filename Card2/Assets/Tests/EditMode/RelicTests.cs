@@ -374,8 +374,8 @@ namespace OneJourney.Tests.EditMode
 
             string card = RewardResolver.ClaimCard(cardIdx);
             Assert.IsNotNull(card);
-            // 与 BattleView 回调一致：领取后由 UI 层加入牌组
-            Assert.IsTrue(RunSession.CampaignDeck.AddCard(card), "卡牌加入牌组");
+            Assert.IsTrue(RunSession.CampaignDeck.Cards.Contains(card), "卡牌加入牌组");
+            Assert.AreEqual(11, RunSession.CampaignDeck.Count);
 
             // 卡牌选项已移除，遗物索引可能移位：重新定位
             int relicNow = -1;

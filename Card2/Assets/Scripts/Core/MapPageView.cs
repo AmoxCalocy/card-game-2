@@ -23,6 +23,7 @@ namespace OneJourney.Core
         private IReadOnlyList<RegionMapNode> _nodes;
         private UnityAction<int> _onNodeConfirmed;
         private int _selectedIndex = -1;
+        private string _progress;
 
         public Button PreferredButton
         {
@@ -59,6 +60,7 @@ namespace OneJourney.Core
             _progressText.text = currentNodeIndex < 0
                 ? "尚未出发 · 共 " + RegionMap.LayerCount + " 层"
                 : "已抵达第 " + nodes[currentNodeIndex].Layer + " 层 · 剩余 " + RegionMap.RemainingLayers + " 层";
+            _progress = _progressText.text;
             _resourceText.text = resources;
             _riskText.text = (RunSession.AmbushPending ? "【危机】" : "【风险】") + riskHint;
             _riskText.color = RunSession.AmbushPending
@@ -152,6 +154,13 @@ namespace OneJourney.Core
             _selectedIndex = nodeIndex;
             MapNodeView view = _nodeViews[nodeIndex];
             view.SetSelected(true);
+            if (RunSession.IsEquipped("R01") || PartnerRoster.Find("P03")?.IsInActiveTeam == true)
+            {
+                var next = new List<string>();
+                foreach (int index in _nodes[nodeIndex].NextIndexes)
+                    next.Add(NodeIcon(_nodes[index].Type));
+                _progressText.text = next.Count == 0 ? _progress : "后续路线 · " + string.Join(" / ", next);
+            }
             AccessibilityInputController.Instance?.RefreshPageScope(view.Button);
         }
 
@@ -161,6 +170,7 @@ namespace OneJourney.Core
             if (_nodeViews.TryGetValue(_selectedIndex, out MapNodeView selected) && selected != null)
                 selected.SetSelected(false);
             _selectedIndex = -1;
+            _progressText.text = _progress;
             return true;
         }
 

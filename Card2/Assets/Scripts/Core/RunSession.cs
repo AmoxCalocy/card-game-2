@@ -89,6 +89,12 @@ namespace OneJourney.Core
 
         /// <summary>本局已持有的遗物 ID（去重，A2-19 事件授予；遗物效果 A2-22 接入）。</summary>
         public static readonly List<string> Relics = new List<string>();
+        private static readonly List<string> Equipped = new List<string>();
+        public static IReadOnlyList<string> EquippedRelics => Equipped;
+        public static int RelicSlots => SlotsFor(GrasslandBossDefeated);
+        internal static int SlotsFor(bool unlocked) => unlocked
+            ? JourneyRules.Current.UnlockedSlots : JourneyRules.Current.InitialSlots;
+        public static bool IsEquipped(string id) => HasRelic(id) && Equipped.Contains(id);
 
         /// <summary>本局已完成的事件 ID，作为后续事件分支与存档迁移的稳定标记。</summary>
         public static readonly List<string> EventFlags = new List<string>();
@@ -163,6 +169,7 @@ namespace OneJourney.Core
             InitCampaignResources();
             PartnerRoster.InitializeStartingTeam();
             GrasslandBossDefeated = false; // 新局首领击败标记清零（测试入口间保留的进度在新局不继承）
+            Equipped.Clear();
             Relics.Clear(); // 新局遗物清零（测试入口间保留的遗物在新局不继承）
             EventFlags.Clear();
             if (CampaignDeck == null)
@@ -466,6 +473,15 @@ namespace OneJourney.Core
         internal static string EventResultPreview(EventOptionDef option)
         {
             string result = string.IsNullOrEmpty(option.ResultText) ? "继续事件" : option.ResultText;
+            string grant = option.GrantCardId ?? option.VictoryBonusCardId;
+            if (CampaignDeck != null && !option.RemoveCard && !string.IsNullOrEmpty(grant))
+            {
+                string reason = CampaignDeck.AddBlockReason(grant);
+                if (reason != null) result += $"（{reason}，无法收下此牌）";
+            }
+            string relic = option.GrantRelicId ?? option.VictoryBonusRelicId;
+            if (!string.IsNullOrEmpty(relic) && HasRelic(relic))
+                result += $"（已持有，转为 {JourneyRules.Current.DuplicateWealth} 财富）";
             string id = option.RecruitPartnerId ?? option.VictoryBonusPartnerId;
             if (string.IsNullOrEmpty(id)) return result;
             var p = PartnerRoster.Find(id);
@@ -493,6 +509,15 @@ namespace OneJourney.Core
                 return "没有可移除疲劳的存活单位";
             if (opt.StatusChoice == EventStatusChoice.DiseaseOrFatigueSingle && !HasStatusTarget(includeDisease: true))
                 return "没有可治疗的疲劳或疾病目标";
+
+            if (opt.UpgradeCard && (CampaignDeck == null ||
+                !CampaignDeck.Cards.Exists(id => !CampaignDeck.UpgradedCards.Contains(id))))
+                return "没有可升级的卡牌";
+            if (opt.Condition == EventOptionCondition.PayResource && !string.IsNullOrEmpty(opt.GrantCardId) && CampaignDeck != null)
+            {
+                string reason = CampaignDeck.AddBlockReason(opt.GrantCardId);
+                if (reason != null) return reason;
+            }
 
             switch (opt.Condition)
             {
@@ -609,6 +634,13 @@ namespace OneJourney.Core
                     return "该卡不可移除";
                 if (CampaignDeck.Count <= GameStartParameters.MinDeckSize)
                     return "牌组已达下限，不能移除";
+                if (!string.IsNullOrEmpty(opt.GrantCardId))
+                {
+                    var preview = CampaignDeck.Clone();
+                    preview.RemoveCard(cardId);
+                    string reason = preview.AddBlockReason(opt.GrantCardId);
+                    if (reason != null) return reason + "，未移除卡牌";
+                }
                 if (!CampaignDeck.RemoveCard(cardId)) return "该卡不可移除";
             }
             else if (PendingEventChoice == EventOptionChoiceKind.UpgradeCard)
@@ -735,17 +767,7 @@ namespace OneJourney.Core
                 effects.Add("声望 " + Signed(opt.VictoryBonusReputation) + "（当前 " + Reputation + "）");
             }
 
-            if (!string.IsNullOrEmpty(opt.VictoryBonusCardId))
-            {
-                bool added = CampaignDeck != null && CampaignDeck.AddCard(opt.VictoryBonusCardId);
-                effects.Add("获得卡 " + CardName(opt.VictoryBonusCardId) + (added ? "（已加入牌组）" : "（牌组已满）"));
-            }
-
-            if (!string.IsNullOrEmpty(opt.VictoryBonusRelicId) && !Relics.Contains(opt.VictoryBonusRelicId))
-            {
-                Relics.Add(opt.VictoryBonusRelicId);
-                effects.Add("获得遗物 " + opt.VictoryBonusRelicId);
-            }
+            GrantLoot(opt.VictoryBonusCardId, opt.VictoryBonusRelicId, effects);
 
             ApplyRecruitment(opt.VictoryBonusPartnerId, -1, effects);
 
@@ -807,10 +829,33 @@ namespace OneJourney.Core
 
         // === 遗物（A2-22，配置表 §7）===
 
-        /// <summary>获得遗物（去重；事件授予与测试入口共用）。</summary>
-        public static void AddRelic(string id)
+        private static void GrantLoot(string card, string relic, List<string> effects)
         {
-            if (!Relics.Contains(id)) Relics.Add(id);
+            if (!string.IsNullOrEmpty(card) && CampaignDeck != null)
+            {
+                string reason = CampaignDeck.AddBlockReason(card);
+                effects.Add(reason == null && CampaignDeck.AddCard(card)
+                    ? "获得卡 " + CardName(card) + "（已加入牌组）"
+                    : CardName(card) + " 未加入（" + reason + "）");
+            }
+            if (!string.IsNullOrEmpty(relic)) effects.Add(AddRelic(relic));
+        }
+
+        public static string AddRelic(string id)
+        {
+            var relic = RelicCatalog.Find(id);
+            if (relic == null) return "未知遗物";
+            if (HasRelic(id))
+            {
+                int before = Wealth;
+                Wealth = Clamp(Wealth + JourneyRules.Current.DuplicateWealth, 0, GameStartParameters.MaxWealth);
+                return $"重复遗物 {relic.DisplayName}，财富 +{Wealth - before}";
+            }
+
+            Equipped.RemoveAll(item => !HasRelic(item));
+            Relics.Add(id);
+            if (Equipped.Count < RelicSlots) Equipped.Add(id);
+            return "获得遗物 " + relic.DisplayName + (IsEquipped(id) ? "（已装备）" : "（已收藏）");
         }
 
         public static bool HasRelic(string id)
@@ -903,7 +948,7 @@ namespace OneJourney.Core
                 effects.Add("野战医棚：全队共恢复 " + total + " 生命");
             }
 
-            if (HasRelic("R02") && !_relicCampFoodUsedThisRegion)
+            if (IsEquipped("R02") && !_relicCampFoodUsedThisRegion)
             {
                 _relicCampFoodUsedThisRegion = true;
                 Food = Clamp(Food + 4, 0, GameStartParameters.MaxFood);
@@ -1032,13 +1077,15 @@ namespace OneJourney.Core
         }
 
         /// <summary>R04 医师药箱：每区域首次进营地时选择 1 名存活单位移除 1 层疾病或疲劳。</summary>
-        public static bool RelicClinicAvailable => HasRelic("R04") && !_relicClinicUsedThisRegion;
+        public static bool RelicClinicAvailable => IsEquipped("R04") && !_relicClinicUsedThisRegion;
         internal static bool CanUseRelicClinic => RelicClinicAvailable && HasStatusTarget(true);
+        internal static bool RelicClinicUsed => _relicClinicUsedThisRegion;
         internal static bool RelicCampFoodUsed => _relicCampFoodUsedThisRegion;
         internal static bool RelicEventWealthUsed => _relicEventWealthUsedThisRegion;
 
         public static string RelicClinic(string unitId, bool removeDisease)
         {
+            if (!IsEquipped("R04")) return "请先装备医师药箱";
             if (!RelicClinicAvailable) return "医师药箱本区域已使用";
             string result = BuildingStatusService(unitId, removeDisease, "医师药箱", true);
             LastCampResult = "医师药箱：" + result;
@@ -1088,18 +1135,46 @@ namespace OneJourney.Core
         /// <summary>B03 铁匠铺首次建成后的免费升级待用标记。</summary>
         public static bool FreeUpgradePending => _freeUpgradePending;
 
-        /// <summary>B03 免费升级：选择 1 张卡升级（一次性，升级后清除待用标记）。</summary>
+        public static int UpgradeCost => FreeUpgradePending ? 0 : JourneyRules.Current.UpgradePrice;
+
         public static string FreeUpgradeCard(string cardId)
         {
-            if (!_freeUpgradePending) return "没有待用的免费升级";
-            if (CampaignDeck == null) return "战役牌组未初始化";
-            if (!CampaignDeck.UpgradeCard(cardId)) return "该卡不能升级（不在牌组或已升级）";
-            _freeUpgradePending = false;
-            var c = CardCatalog.Find(cardId);
-            string name = c != null ? c.DisplayName : cardId;
-            LastCampResult = "铁匠铺免费升级：" + name + " 已升级";
-            RecordResolution("建筑", "铁匠铺免费升级", name + " 已升级");
-            CampaignSaveService.TryAutosave(SaveCheckpointKind.Camp, out _);
+            if (!FreeUpgradePending) return "没有待用的免费升级";
+            return CampCardService(cardId, false);
+        }
+
+        public static string CampCardService(string cardId, bool remove)
+        {
+            if (!CanEditInventory || CurrentState != GameState.Camp) return "只能在营地使用";
+            if (!CampaignDeck.Cards.Contains(cardId)) return "该卡不在牌组中";
+            if (!remove && !HasBuilding("B03")) return "需要先建造铁匠铺";
+            int price = remove ? JourneyRules.Current.DeletePrice : UpgradeCost;
+            if (Wealth < price) return $"财富不足，需要 {price} 财富";
+
+            var original = CampaignDeck;
+            var changed = original.Clone();
+            if (remove)
+            {
+                if (!changed.RemoveCard(cardId)) return $"至少保留 {GameStartParameters.MinDeckSize} 张牌";
+            }
+            else if (!changed.UpgradeCard(cardId)) return "该卡已经升级";
+
+            bool wasFree = FreeUpgradePending;
+            if (!remove) _freeUpgradePending = false;
+            CampaignDeck = changed;
+            Wealth -= price;
+            if (!SaveInventory(out string issue))
+            {
+                Wealth += price;
+                CampaignDeck = original;
+                _freeUpgradePending = wasFree;
+                return "保存失败，操作已撤销。" + issue;
+            }
+
+            string name = CardCatalog.Find(cardId).DisplayName;
+            LastCampResult = (remove ? $"已永久移除 1 张{name}" : $"{name} 已升级（所有同名卡）")
+                + (price == 0 ? " · 免费" : $" · 花费 {price} 财富");
+            RecordResolution("营地", remove ? "删牌" : "铁匠铺升级", LastCampResult);
             return LastCampResult;
         }
 
@@ -1199,7 +1274,7 @@ namespace OneJourney.Core
                     wealthGain += 5;
                 }
 
-                if (wealthGain > 0 && HasRelic("R05") && !_relicEventWealthUsedThisRegion)
+                if (wealthGain > 0 && IsEquipped("R05") && !_relicEventWealthUsedThisRegion)
                 {
                     _relicEventWealthUsedThisRegion = true;
                     wealthGain += 5;
@@ -1214,17 +1289,7 @@ namespace OneJourney.Core
 
             ApplyRecruitment(opt.RecruitPartnerId, opt.RecruitLoyalty, effects);
 
-            if (!string.IsNullOrEmpty(opt.GrantCardId))
-            {
-                bool added = CampaignDeck != null && CampaignDeck.AddCard(opt.GrantCardId);
-                effects.Add("获得卡 " + CardName(opt.GrantCardId) + (added ? "（已加入牌组）" : "（牌组已满，未加入）"));
-            }
-
-            if (!string.IsNullOrEmpty(opt.GrantRelicId) && !Relics.Contains(opt.GrantRelicId))
-            {
-                Relics.Add(opt.GrantRelicId);
-                effects.Add("获得遗物 " + opt.GrantRelicId);
-            }
+            GrantLoot(opt.GrantCardId, opt.GrantRelicId, effects);
 
             // 全队状态移除（E11 救治）
             if (opt.StatusChoice == EventStatusChoice.DiseaseAll)
@@ -1554,6 +1619,46 @@ namespace OneJourney.Core
             (CurrentState == GameState.Map || CurrentState == GameState.Camp)
             && !CombatManager.IsActive && CurrentEvent == null && !RewardResolver.HasPendingRewards;
 
+        public static bool CanEditInventory => CanEditFormation && CampaignDeck != null;
+
+        public static bool TryApplyLoadout(IReadOnlyList<string> active, IReadOnlyList<string> equipped, out string message)
+        {
+            message = "仅地图和营地可调整配置";
+            if (!CanEditInventory) return false;
+            message = CampaignDeck.ValidateActive(CampaignDeck.Cards, active);
+            if (message != null) return false;
+            message = "装备超出槽位、重复或尚未持有";
+            if (equipped == null || equipped.Count > RelicSlots) return false;
+            var seen = new HashSet<string>();
+            foreach (string id in equipped)
+                if (!HasRelic(id) || !seen.Add(id)) return false;
+
+            var previous = CampaignDeck.CloneCardList();
+            var oldRelics = new List<string>(Equipped);
+            var next = new List<string>(equipped);
+            CampaignDeck.SetActive(active);
+            Equipped.Clear();
+            Equipped.AddRange(next);
+            if (!SaveInventory(out message))
+            {
+                CampaignDeck.SetActive(previous);
+                Equipped.Clear();
+                Equipped.AddRange(oldRelics);
+                return false;
+            }
+            message = $"已保存出战 {active.Count} 张，装备 {Equipped.Count} 件";
+            RecordResolution("旅途", "调整配置", message);
+            return true;
+        }
+
+        private static bool SaveInventory(out string issue)
+        {
+            issue = null;
+            if (!CampaignSaveService.AutosaveEnabled || !RegionMap.IsGenerated) return true;
+            return CampaignSaveService.TryAutosave(CurrentState == GameState.Camp
+                ? SaveCheckpointKind.Camp : SaveCheckpointKind.Map, out issue);
+        }
+
         public static bool TryApplyFormation(IReadOnlyList<string> orderedIds, out string message)
         {
             if (!CanEditFormation)
@@ -1799,6 +1904,9 @@ namespace OneJourney.Core
                 ActivePartnerIds = PartnerRoster.CaptureActivePartnerIds(),
                 PlayerPosition = PartnerRoster.PlayerPosition,
                 RelicIds = relicIds,
+                HasLoadout = true,
+                ActiveCards = CampaignDeck.CloneCardList(),
+                EquippedRelicIds = new List<string>(Equipped),
                 BuildingIds = buildingIds,
                 EventFlags = eventFlags,
                 Flags = new CampaignFlagSaveData
@@ -1844,6 +1952,16 @@ namespace OneJourney.Core
             foreach (string id in data.Deck.UpgradedCardIds) CampaignDeck.UpgradedCards.Add(id);
             PartnerRoster.RestoreSaveData(data.Partners, data.ActivePartnerIds, data.PlayerPosition);
             Relics.AddRange(data.RelicIds);
+            if (data.HasLoadout)
+            {
+                CampaignDeck.SetActive(data.ActiveCards);
+                Equipped.AddRange(data.EquippedRelicIds);
+            }
+            else
+            {
+                int slots = SlotsFor(data.Flags.GrasslandBossDefeated);
+                Equipped.AddRange(Relics.GetRange(0, Math.Min(slots, Relics.Count)));
+            }
             BuiltBuildings.AddRange(data.BuildingIds);
             EventFlags.AddRange(data.EventFlags);
 
@@ -1903,6 +2021,7 @@ namespace OneJourney.Core
             PendingEventOptionIndex = -1;
             _pendingEventCombatReward = null;
             LastCombatRewardText = null;
+            Equipped.Clear();
             Relics.Clear();
             BuiltBuildings.Clear();
             EventFlags.Clear();

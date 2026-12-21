@@ -68,7 +68,7 @@ namespace OneJourney.Core
         private Button _victoryMenuButton;
         private Button _victoryRestartButton;
 
-        private enum CampPageMode { None, Rest, ClinicCamp, ClinicTown, ClinicRelic, FreeUpgrade }
+        private enum CampPageMode { None, Rest, ClinicCamp, ClinicTown, ClinicRelic, Upgrade }
         private CampPageMode _campMode;
         private Button _campPreferredButton;
 
@@ -203,8 +203,12 @@ namespace OneJourney.Core
 
             _inventory.Show(relics, useClinic =>
             {
-                _campMode = useClinic ? CampPageMode.ClinicRelic : CampPageMode.FreeUpgrade;
+                _campMode = useClinic ? CampPageMode.ClinicRelic : CampPageMode.Upgrade;
                 ShowCampPage("");
+            }, message =>
+            {
+                if (RunSession.CurrentState == GameState.Camp) ShowCampPage(message);
+                else if (RunSession.CurrentState == GameState.Map) RefreshMapPage();
             });
         }
 
@@ -874,16 +878,16 @@ namespace OneJourney.Core
         {
             CardDef card = CardCatalog.Find(cardId);
             string cardName = card != null ? card.DisplayName : cardId;
-            string effect = card != null ? card.EffectText : cardId;
+            string effect = CardCatalog.Upgraded(cardId).EffectText;
             Action confirm = () =>
             {
-                string result = RunSession.FreeUpgradeCard(cardId);
+                string result = RunSession.CampCardService(cardId, false);
                 _campMode = CampPageMode.None;
                 ShowCampPage(result);
             };
 
-            string detail = "最终操作：升级《" + cardName + "》"
-                + "\n最终成本：免费（消耗铁匠铺的一次性升级机会）"
+            string detail = "最终操作：升级所有同名《" + cardName + "》"
+                + (RunSession.FreeUpgradePending ? "\n首次免费" : $"\n花费 {RunSession.UpgradeCost} 财富，当前 {RunSession.Wealth}")
                 + "\n升级后效果：" + effect
                 + "\n\n确认后本局内无法撤销；取消不会消耗升级机会。";
             if (_accessibility != null && _accessibility.RequestConfirmation(
@@ -892,7 +896,7 @@ namespace OneJourney.Core
                 return;
             }
 
-            confirm();
+            ShowCampPage("无法打开确认窗口，未升级或扣费");
         }
 
         private void RefreshCampButtons()
@@ -917,7 +921,7 @@ namespace OneJourney.Core
             {
                 RenderCampMainFacilities();
             }
-            else if (_campMode == CampPageMode.FreeUpgrade)
+            else if (_campMode == CampPageMode.Upgrade)
             {
                 RenderCampUpgradeCards();
             }
@@ -975,7 +979,7 @@ namespace OneJourney.Core
                 $"粮食 +{GameStartParameters.CampGatherFood}，建材 +{GameStartParameters.CampGatherMaterials}，不超过上限");
 
             var deck = MakeCampFacilityButton("牌组管理",
-                "查看当前战役牌组 · " + (RunSession.CampaignDeck != null ? RunSession.CampaignDeck.Count : 0) + " 张",
+                "调整出战、永久删牌 · " + (RunSession.CampaignDeck != null ? RunSession.CampaignDeck.Count : 0) + " 张",
                 RunSession.CampaignDeck == null, new Color(0.25f, 0.34f, 0.48f));
             if (RunSession.CampaignDeck != null)
                 deck.GetComponent<Button>().onClick.AddListener(() => OpenInventory(false));
@@ -1015,9 +1019,10 @@ namespace OneJourney.Core
                 }
                 else if (building.Id == "B03")
                 {
-                    serviceAvailable = RunSession.FreeUpgradePending;
-                    nextMode = CampPageMode.FreeUpgrade;
-                    builtDetail = serviceAvailable ? "已建成 · 免费升级待使用\n选择一张卡牌升级" : "已建成\n本次免费升级已使用";
+                    serviceAvailable = RunSession.Wealth >= RunSession.UpgradeCost;
+                    nextMode = CampPageMode.Upgrade;
+                    builtDetail = RunSession.FreeUpgradePending ? "已建成 · 首次免费升级" :
+                        $"升级所有同名卡 · {RunSession.UpgradeCost} 财富" + (serviceAvailable ? "" : "（财富不足）");
                 }
                 else if (building.Id == "B04")
                 {
@@ -1035,7 +1040,7 @@ namespace OneJourney.Core
                 }
             }
 
-            if (RunSession.HasRelic("R04"))
+            if (RunSession.IsEquipped("R04"))
             {
                 bool available = RunSession.CanUseRelicClinic;
                 var relic = MakeCampFacilityButton("医师药箱（遗物）",
@@ -1064,7 +1069,7 @@ namespace OneJourney.Core
                 case CampPageMode.ClinicCamp: return "野战医棚";
                 case CampPageMode.ClinicTown: return "医馆服务";
                 case CampPageMode.ClinicRelic: return "医师药箱";
-                case CampPageMode.FreeUpgrade: return "铁匠铺 · 免费升级";
+                case CampPageMode.Upgrade: return RunSession.FreeUpgradePending ? "铁匠铺 · 免费升级" : $"铁匠铺 · 升级 {RunSession.UpgradeCost} 财富";
                 default: return RunSession.UsedCampAction == CampAction.None
                     ? "免费行动 · 四选一     |     设施与建筑"
                     : "本次行动已用     |     设施与建筑";
@@ -1171,7 +1176,7 @@ namespace OneJourney.Core
                 foreach (var id in RunSession.CampaignDeck.Cards)
                 {
                     if (!seen.Add(id) || RunSession.CampaignDeck.UpgradedCards.Contains(id)) continue;
-                    var card = CardCatalog.Find(id);
+                    var card = CardCatalog.Upgraded(id);
                     string displayName = card != null ? card.DisplayName : id;
                     var go = MakeCampFacilityButton("升级 " + displayName,
                         card != null ? card.EffectText : id, false, new Color(0.30f, 0.38f, 0.48f));
@@ -1350,7 +1355,7 @@ namespace OneJourney.Core
 
                     foreach (string id in cards)
                     {
-                        var definition = CardCatalog.Find(id);
+                        var definition = CardCatalog.ForCampaign(id);
                         var card = _eventPageView.AddOption(
                             "牌",
                             "移除 " + (definition != null ? definition.DisplayName : id),
@@ -1372,7 +1377,7 @@ namespace OneJourney.Core
                     foreach (string id in RunSession.CampaignDeck.Cards)
                     {
                         if (!seen.Add(id)) continue;
-                        var definition = CardCatalog.Find(id);
+                        var definition = CardCatalog.Upgraded(id);
                         bool upgraded = RunSession.CampaignDeck.UpgradedCards.Contains(id);
                         var card = _eventPageView.AddOption(
                             "升",

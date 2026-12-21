@@ -30,7 +30,8 @@ namespace OneJourney.Core
             string action = remove ? "永久移除《" + cardName + "》" : "升级《" + cardName + "》";
             string result = option != null && !string.IsNullOrEmpty(option.ResultText)
                 ? option.ResultText
-                : (remove ? "该卡将从本局牌组中移除" : "该卡将在本局中标记为已升级");
+                : (remove ? "该卡将从本局牌组中移除" : "升级所有同名卡");
+            if (!remove && card != null) result += "\n同名卡升级后：" + CardCatalog.Upgraded(card.Id).EffectText;
             string cost = option != null
                 ? FormatCosts(option.CostFood, option.CostWealth, option.CostReputation, 0)
                 : "无资源消耗";

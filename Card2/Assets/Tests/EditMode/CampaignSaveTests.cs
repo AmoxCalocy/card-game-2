@@ -529,6 +529,152 @@ namespace OneJourney.Tests.EditMode
             Assert.IsFalse(CampaignSaveService.HasValidSave);
         }
 
+        [Test]
+        public void TryContinue_LegacyCollection_PreservesCopiesAndAutoEquipsFirstTwo()
+        {
+            foreach (var id in new[] { "R03", "R04", "R06" }) RunSession.AddRelic(id);
+            foreach (var card in CardCatalog.All) RunSession.CampaignDeck.AddCard(card.Id);
+            Assert.IsTrue(RunSession.SaveMapCheckpoint(out string issue), issue);
+            string path = CampaignSaveService.PrimaryPath;
+            var envelope = UnityEngine.JsonUtility.FromJson<LegacyEnvelope>(File.ReadAllText(path));
+            var data = UnityEngine.JsonUtility.FromJson<CampaignSaveData>(envelope.Payload);
+            data.HasLoadout = false;
+            data.ActiveCards = null;
+            data.EquippedRelicIds = null;
+            data.Deck.Cards[29] = "C01";
+            envelope.Payload = UnityEngine.JsonUtility.ToJson(data);
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(envelope.Payload));
+                envelope.IntegrityHash = BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+            }
+            File.WriteAllText(path, UnityEngine.JsonUtility.ToJson(envelope));
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            CollectionAssert.AreEqual(data.Deck.Cards, RunSession.CampaignDeck.Cards);
+            Assert.AreEqual(15, RunSession.CampaignDeck.ReserveCount);
+            CollectionAssert.AreEqual(new[] { "R03", "R04" }, RunSession.EquippedRelics);
+        }
+
+        [Test]
+        public void ApplyLoadout_SwapAndContinue_OnlyActiveCardsAndEquipmentReachCombat()
+        {
+            var deck = RunSession.CampaignDeck;
+            deck.AddCard("C02");
+            RunSession.AddRelic("R03");
+            RunSession.AddRelic("R06");
+            RunSession.AddRelic("R07");
+            Assert.IsFalse(RunSession.IsEquipped("R07"));
+            var active = deck.CloneCardList();
+            active.Remove("C02");
+            Assert.IsTrue(RunSession.TryApplyLoadout(active, new[] { "R06" }, out var issue), issue);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.AreEqual(1, RunSession.CampaignDeck.ReserveCount);
+            CollectionAssert.AreEqual(active, RunSession.CampaignDeck.Active);
+            CollectionAssert.AreEqual(new[] { "R06" }, RunSession.EquippedRelics);
+            int index = FindReachable(NodeType.Combat);
+            RunSession.TryMoveToNode(index);
+            Assert.IsTrue(RunSession.StartNodeCombat(RegionMap.Nodes[index]));
+            Assert.IsFalse(RunSession.TryApplyLoadout(deck.Active, new[] { "R03" }, out _));
+            Assert.IsFalse(CombatManager.Deck.Hand.Contains("C02"));
+            Assert.IsFalse(CombatManager.Deck.DrawPile.Contains("C02"));
+            Assert.AreEqual(0, CombatManager.PlayerTeam[0].Armor);
+            CombatManager.Deck.Hand.Add("C25");
+            CombatResolver.PlayCard(CombatManager.Deck.HandSize - 1);
+            Assert.AreEqual(2, CombatManager.Energy);
+            Assert.IsFalse(CombatManager.RelicFlagUsedThisCombat);
+        }
+
+        [Test]
+        public void ApplyLoadout_InvalidDraft_LeavesSaveAndOwnershipUntouched()
+        {
+            var deck = RunSession.CampaignDeck;
+            foreach (var id in new[] { "R03", "R04", "R06" }) RunSession.AddRelic(id);
+            string saved = File.ReadAllText(CampaignSaveService.PrimaryPath);
+            var active = deck.CloneCardList();
+            active.RemoveAt(0);
+            Assert.IsFalse(RunSession.TryApplyLoadout(active, new string[0], out _));
+            active.Add("C40");
+            Assert.IsFalse(RunSession.TryApplyLoadout(active, new string[0], out _));
+            foreach (var invalid in new[] { new[] { "R03", "R03" }, new[] { "R02" }, RunSession.Relics.ToArray() })
+                Assert.IsFalse(RunSession.TryApplyLoadout(deck.Active, invalid, out _));
+            Assert.AreEqual(saved, File.ReadAllText(CampaignSaveService.PrimaryPath));
+            RunSession.MarkGrasslandBossDefeated();
+            Assert.IsTrue(RunSession.TryApplyLoadout(deck.Active, RunSession.Relics, out var message), message);
+            Assert.AreEqual(3, RunSession.EquippedRelics.Count);
+            Assert.IsTrue(RunSession.TryApplyLoadout(deck.Active, new string[0], out message), message);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out message), message);
+            Assert.AreEqual(0, RunSession.EquippedRelics.Count);
+            Assert.AreEqual(3, RunSession.RelicSlots);
+        }
+
+        [Test]
+        public void ApplyLoadout_FullCollection_AllowsSwapAndRejectsExcessReserve()
+        {
+            var deck = RunSession.CampaignDeck;
+            foreach (var card in CardCatalog.All) deck.AddCard(card.Id);
+            Assert.AreEqual(30, deck.Count);
+            Assert.AreEqual(15, deck.Active.Count);
+            var active = deck.CloneCardList();
+            active.RemoveAt(0);
+            Assert.IsFalse(RunSession.TryApplyLoadout(active, new string[0], out _));
+            active.Add(deck.Cards[29]);
+            Assert.IsTrue(RunSession.TryApplyLoadout(active, new string[0], out var issue), issue);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            CollectionAssert.AreEqual(active, RunSession.CampaignDeck.Active);
+        }
+
+        [Test]
+        public void CampCardService_PayAndReload_PersistsCostAndLastCopyCleanup()
+        {
+            RunSession.CampaignDeck.AddCard("C02");
+            RunSession.SetMaterialsForTest(8);
+            RunSession.SetWealthForTest(60);
+            RunSession.SetReputationForTest(10);
+            RunSession.MarkGrasslandBossDefeated();
+            RunSession.TryMoveToNode(FindReachable(NodeType.Camp));
+            GameFlow.TryTransition(GameState.Camp, "进入营地");
+            RunSession.EnterCampNode();
+            RunSession.TryBuildBuilding("B03");
+            RunSession.CampCardService("C02", false);
+            Assert.AreEqual(30, RunSession.Wealth);
+            RunSession.CampCardService("C09", false);
+            RunSession.CampCardService("C09", false);
+            Assert.AreEqual(15, RunSession.Wealth);
+            RunSession.CampCardService("C02", true);
+            RunSession.CampCardService("C17", true);
+            RunSession.CampCardService("C01", false);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out var issue), issue);
+            Assert.AreEqual(5, RunSession.Wealth);
+            Assert.AreEqual(10, RunSession.CampaignDeck.Count);
+            CollectionAssert.AreEquivalent(new[] { "C09" }, RunSession.CampaignDeck.UpgradedCards);
+            Assert.AreEqual(CampAction.None, RunSession.UsedCampAction);
+        }
+
+        [Test]
+        public void EquipRelic_RemoveAndReequip_DoesNotRefreshRegionalCharge()
+        {
+            RunSession.AddRelic("R04");
+            RunSession.AddRelic("R04");
+            Assert.AreEqual(40, RunSession.Wealth);
+            RunSession.SetPlayerFatigueForTest(2);
+            RunSession.TryMoveToNode(FindReachable(NodeType.Camp));
+            GameFlow.TryTransition(GameState.Camp, "进入营地");
+            RunSession.EnterCampNode();
+            RunSession.RelicClinic("PLAYER", false);
+            var active = RunSession.CampaignDeck.Active;
+            Assert.IsTrue(RunSession.TryApplyLoadout(active, new string[0], out _));
+            Assert.IsTrue(RunSession.TryApplyLoadout(active, new[] { "R04" }, out _));
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out _));
+            Assert.IsFalse(RunSession.RelicClinicAvailable);
+            Assert.AreEqual(1, RunSession.PlayerFatigue);
+        }
+
         private static int FindReachable(NodeType type)
         {
             foreach (int index in RegionMap.ReachableNext())

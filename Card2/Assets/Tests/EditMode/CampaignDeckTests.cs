@@ -76,6 +76,98 @@ namespace OneJourney.Tests.EditMode
             Assert.AreEqual(3, clone.Count);
         }
 
+        [Test]
+        public void ClaimCard_FullDeck_LeavesPendingChoicesAndCardsUntouched()
+        {
+            var deck = RunSession.CampaignDeck;
+            Assert.IsFalse(deck.AddCard("C01"));
+            for (int i = 0; i < 3; i++) Assert.IsTrue(deck.AddCard("C02"));
+            Assert.IsFalse(deck.AddCard("C02"));
+            RewardResolver.GenerateRewards(EncounterConfig.EncounterType.Normal, "草原");
+            foreach (var option in RewardResolver.PendingOptions)
+                Assert.IsNull(deck.AddBlockReason(option.CardId));
+            foreach (var card in CardCatalog.All) deck.AddCard(card.Id);
+            Assert.IsNull(RewardResolver.ClaimCard(0));
+            Assert.AreEqual(30, deck.Count);
+            Assert.AreEqual(3, RewardResolver.PendingOptions.Count);
+            RewardResolver.GenerateRewards(EncounterConfig.EncounterType.Elite, "草原");
+            Assert.AreEqual(2, RewardResolver.PendingOptions.Count);
+            foreach (var option in RewardResolver.PendingOptions) Assert.IsNotEmpty(option.RelicId);
+        }
+
+        [Test]
+        public void RemoveCard_MinimumActive_PromotesFirstReserve()
+        {
+            var deck = RunSession.CampaignDeck;
+            deck.AddCard("C02");
+            Assert.IsTrue(RunSession.TryApplyLoadout(GameStartParameters.StartingDeck, new string[0], out _));
+            Assert.IsTrue(deck.RemoveCard("C01"));
+            Assert.AreEqual(10, deck.Active.Count);
+            Assert.AreEqual("C02", deck.Active[9]);
+        }
+
+        [Test]
+        public void UpgradeCard_AllDefinitions_ChangesEffectWithoutEditingCatalog()
+        {
+            Assert.AreEqual(40, JourneyRules.Current.Upgrades.Length);
+            foreach (var card in CardCatalog.All)
+            {
+                var upgrade = CardCatalog.Upgraded(card.Id);
+                Assert.AreNotSame(card, upgrade);
+                Assert.AreNotEqual(card.EffectText, upgrade.EffectText);
+                CollectionAssert.AreNotEqual(card.Effects, upgrade.Effects, card.Id);
+                Assert.AreEqual(card.Cost, upgrade.Cost);
+                Assert.AreSame(card, CardCatalog.ForCampaign(card.Id));
+            }
+        }
+
+        [Test]
+        public void PlayCard_UpgradedAttackDefenseAndDraw_UsesEnhancedEffects()
+        {
+            var deck = RunSession.CampaignDeck;
+            foreach (var id in new[] { "C01", "C09", "C17" }) Assert.IsTrue(deck.UpgradeCard(id));
+            RunSession.TryMoveToNode(RegionMap.ReachableNext()[0]);
+            RunSession.StartAmbushCombat();
+            var enemy = CombatManager.EnemyTeam[0];
+            var hand = CombatManager.Deck.Hand;
+            hand.Clear();
+            hand.AddRange(new[] { "C01", "C09", "C17" });
+            CombatResolver.PlayCard(0);
+            Assert.AreEqual(enemy.MaxHp - 8, enemy.CurrentHp);
+            CombatResolver.PlayCard(0);
+            Assert.AreEqual(7, CombatManager.PlayerTeam[0].Armor);
+            CombatResolver.PlayCard(0);
+            Assert.AreEqual(2, hand.Count);
+        }
+
+        [Test]
+        public void PlayCard_UpgradedDiscountAndRations_ReducesTwoCostsAndPaysAtVictory()
+        {
+            RunSession.SetPlayerFatigueForTest(2);
+            var deck = RunSession.CampaignDeck;
+            foreach (var id in new[] { "C19", "C39" })
+            {
+                deck.AddCard(id);
+                deck.UpgradeCard(id);
+            }
+            RunSession.TryMoveToNode(RegionMap.ReachableNext()[0]);
+            RunSession.StartAmbushCombat();
+            int food = RunSession.Food;
+            var hand = CombatManager.Deck.Hand;
+            hand.Clear();
+            hand.AddRange(new[] { "C19", "C02", "C09", "C39" });
+            CombatResolver.PlayCard(0);
+            CombatResolver.PlayCard(0);
+            Assert.AreEqual(2, CombatManager.Energy);
+            CombatResolver.PlayCard(0);
+            Assert.AreEqual(2, CombatManager.Energy);
+            CombatResolver.PlayCard(0);
+            Assert.AreEqual(food, RunSession.Food);
+            foreach (var enemy in CombatManager.EnemyTeam) CombatResolver.ApplyDamage(enemy, 999);
+            Assert.AreEqual(food + 3 + 4, RunSession.Food);
+            Assert.AreEqual(1, RunSession.PlayerFatigue);
+        }
+
         // ---- RewardResolver ----
 
         [Test]

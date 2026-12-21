@@ -288,6 +288,8 @@ namespace OneJourney.Core
                     + "  ·  财富 " + RunSession.Wealth + "/" + GameStartParameters.MaxWealth
                     + "  ·  声望 " + RunSession.Reputation + "/" + GameStartParameters.MaxReputation
                     + "  ·  建材 " + RunSession.Materials + "/" + GameStartParameters.MaxBuildingMaterials;
+                if (RunSession.CampaignDeck?.Count >= GameStartParameters.MaxDeckSize)
+                    rewardLine += "  ·  牌组已满，无卡牌奖励";
                 _rewardDetailText.text = rewardLine + "\n" + resourceLine
                     + (string.IsNullOrEmpty(_rewardStatusText) ? string.Empty : "\n" + _rewardStatusText);
             }
@@ -364,10 +366,11 @@ namespace OneJourney.Core
             if (_rewardCardHintText != null)
             {
                 int deckCount = RunSession.CampaignDeck != null ? RunSession.CampaignDeck.Count : 0;
-                _rewardCardHintText.text = "加入共享牌组  ·  当前 " + deckCount + "/" + GameStartParameters.MaxDeckSize;
+                _rewardCardHintText.text = (RunSession.CampaignDeck?.Active.Count >= JourneyRules.Current.ActiveLimit
+                    ? "加入备用  ·  当前 " : "加入出战  ·  当前 ") + deckCount + "/" + GameStartParameters.MaxDeckSize;
             }
             if (_rewardRelicTitleText != null) _rewardRelicTitleText.text = "选择 1 件遗物";
-            if (_rewardRelicHintText != null) _rewardRelicHintText.text = "遗物将在领取后立即生效";
+            if (_rewardRelicHintText != null) _rewardRelicHintText.text = "有空槽自动装备，否则收入收藏";
 
             var cardRect = _rewardCardSection != null ? _rewardCardSection.GetComponent<RectTransform>() : null;
             var relicRect = _rewardRelicSection != null ? _rewardRelicSection.GetComponent<RectTransform>() : null;
@@ -399,7 +402,7 @@ namespace OneJourney.Core
         private void CreateRewardCard(string cardId, int optionIndex)
         {
             if (_handCardPrefab == null || _rewardCardContainer == null) return;
-            var card = CardCatalog.Find(cardId);
+            var card = CardCatalog.ForCampaign(cardId);
             if (card == null) return;
 
             var go = Instantiate(_handCardPrefab, _rewardCardContainer);
@@ -416,7 +419,7 @@ namespace OneJourney.Core
             if (bar != null) bar.color = Color.Lerp(baseColor, new Color(0.88f, 0.63f, 0.25f, 1f), 0.14f);
 
             SetTmp(go, "Word/CostRow/Cost", card.Cost.ToString());
-            SetTmp(go, "Word/CostRow/Name", card.DisplayName
+            SetTmp(go, "Word/CostRow/Name", card.DisplayName + (RunSession.CampaignDeck?.UpgradedCards.Contains(card.Id) == true ? "+" : "")
                 + "  <size=60%><color=#E9BD5A>" + card.RoleName + " · "
                 + card.RarityName + "</color></size>");
             SetTmp(go, "Word/Effect", card.EffectText);
@@ -463,10 +466,16 @@ namespace OneJourney.Core
                     string claimed = RewardResolver.ClaimCard(optionIndex);
                     if (claimed != null && RunSession.CampaignDeck != null)
                     {
-                        RunSession.CampaignDeck.AddCard(claimed);
+                        var deck = RunSession.CampaignDeck;
                         RunSession.RecordResolution("战斗奖励", "选择卡牌 " + claimed,
                             "已加入牌组，当前 " + RunSession.CampaignDeck.Count + " 张");
-                        _rewardStatusText = "已领取卡牌：" + displayName;
+                        _rewardStatusText = "已领取卡牌：" + displayName
+                            + (deck.ReserveCount > 0 && deck.Active.Count == JourneyRules.Current.ActiveLimit
+                                ? "（可在牌组中调整出战）" : "");
+                    }
+                    else
+                    {
+                        _rewardStatusText = RunSession.CampaignDeck?.AddBlockReason(cardId) ?? "奖励已失效";
                     }
                     _postCombatBuilt = false;
                     StartCoroutine(RebuildPostCombatNextFrame());
@@ -494,7 +503,7 @@ namespace OneJourney.Core
             layout.preferredHeight = 124f;
 
             SetTmp(go, "Name", relic.DisplayName);
-            SetTmp(go, "Effect", (relic.BossOnly ? "<color=#F0C96A><b>首领专属</b></color>\n" : string.Empty)
+            SetTmp(go, "Effect", RunSession.HasRelic(relicId) ? $"重复遗物 · 折算 {JourneyRules.Current.DuplicateWealth} 财富" : (relic.BossOnly ? "<color=#F0C96A><b>首领专属</b></color>\n" : string.Empty)
                 + relic.EffectText);
             var button = go.GetComponent<Button>();
             if (button != null)
@@ -503,12 +512,14 @@ namespace OneJourney.Core
                 button.onClick.RemoveAllListeners();
                 button.onClick.AddListener(() =>
                 {
+                    int before = RunSession.Wealth;
+                    bool duplicate = RunSession.HasRelic(relicId);
                     string claimed = RewardResolver.ClaimRelic(optionIndex);
                     if (claimed != null)
                     {
-                        RunSession.RecordResolution("战斗奖励", "选择遗物 " + claimed,
-                            "已获得：" + RelicCatalog.Find(claimed)?.DisplayName);
-                        _rewardStatusText = "已领取遗物：" + displayName;
+                        _rewardStatusText = duplicate ? $"重复遗物 {displayName} · 财富 +{RunSession.Wealth - before}"
+                            : (RunSession.IsEquipped(relicId) ? "已装备：" : "已收藏：") + displayName;
+                        RunSession.RecordResolution("战斗奖励", "选择遗物 " + claimed, _rewardStatusText);
                     }
                     _postCombatBuilt = false;
                     StartCoroutine(RebuildPostCombatNextFrame());
@@ -708,7 +719,7 @@ namespace OneJourney.Core
             if (CombatManager.Deck == null || _handCardPrefab == null) return;
             for (int i = 0; i < CombatManager.Deck.HandSize; i++)
             {
-                var cd = CardCatalog.Find(CombatManager.Deck.Hand[i]);
+                var cd = CardCatalog.ForCampaign(CombatManager.Deck.Hand[i]);
                 if (cd != null) _handCardGos.Add(CreateHandCard(cd, i));
             }
         }
@@ -742,8 +753,8 @@ namespace OneJourney.Core
                     : Color.Lerp(baseColor, new Color(0.88f, 0.63f, 0.25f, 1f), 0.12f);
             }
 
-            SetTmp(go, "Word/CostRow/Cost", card.Cost.ToString());
-            SetTmp(go, "Word/CostRow/Name", card.DisplayName + (selected ? " [已选]" : ""));
+            SetTmp(go, "Word/CostRow/Cost", CombatResolver.EffectiveCost(card, out _, out _).ToString());
+            SetTmp(go, "Word/CostRow/Name", card.DisplayName + (RunSession.CampaignDeck?.UpgradedCards.Contains(card.Id) == true ? "+" : "") + (selected ? " [已选]" : ""));
             SetTmp(go, "Word/Effect", "[" + card.RoleName + "] " + card.EffectText);
 
             TMP_FontAsset uiFont = _turnInfoText != null ? _turnInfoText.font : null;
@@ -881,7 +892,7 @@ namespace OneJourney.Core
         private void OnHandCardClicked(int handIndex)
         {
             if (!CombatManager.CanPlayerAct) return;
-            var card = CardCatalog.Find(CombatManager.Deck.Hand[handIndex]);
+            var card = CardCatalog.ForCampaign(CombatManager.Deck.Hand[handIndex]);
             if (card == null) return;
             if (card.TargetType == TargetType.None || card.TargetType == TargetType.Self
                 || card.TargetType == TargetType.AllEnemies || card.TargetType == TargetType.AllAllies)
