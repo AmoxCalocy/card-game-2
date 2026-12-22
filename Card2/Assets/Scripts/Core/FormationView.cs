@@ -8,60 +8,59 @@ namespace OneJourney.Core
 {
     public sealed class FormationView : MonoBehaviour
     {
-        private readonly List<Transform> _slots = new List<Transform>();
-        private readonly List<Transform> _rows = new List<Transform>();
+        [Serializable]
+        private class MemberArt
+        {
+            public string Id;
+            public Sprite Portrait;
+            public Sprite ReservePortrait;
+            public Sprite RoleIcon;
+        }
+
+        private const int PageSize = 5;
+        [SerializeField] private MemberArt[] _art;
         private readonly List<string> _reserve = new List<string>();
         private List<string> _draft;
-        private Transform _panel;
-        private Button _apply;
-        private Button _cancel;
-        private bool _editable;
+        private RectTransform _panel;
+        private FormationCard[] _slots;
+        private FormationCard[] _rows;
+        private int _page;
+        private string _selected;
         private string _newPartnerId;
+        private bool _swapping;
+        private bool _editable;
         private Action _onApplied;
 
         private void Awake()
         {
-            _panel = transform.Find("Panel");
-            _cancel = ButtonAt(_panel, "Cancel");
-            _apply = ButtonAt(_panel, "Apply");
-            _cancel.onClick.AddListener(Close);
-            _apply.onClick.AddListener(Apply);
-
-            var slot = _panel.Find("Active/Slot");
-            for (int i = 0; i < GameStartParameters.MaxPartySize; i++)
+            _panel = (RectTransform)transform.Find("Panel");
+            _slots = CreateCards("Active/Slot", GameStartParameters.MaxPartySize, 265);
+            _rows = CreateCards("Reserve/Row", PageSize, 216);
+            ButtonAt("Close").onClick.AddListener(Close);
+            ButtonAt("Cancel").onClick.AddListener(Close);
+            ButtonAt("Apply").onClick.AddListener(Apply);
+            ButtonAt("Previous").onClick.AddListener(() => ChangePage(-1));
+            ButtonAt("Next").onClick.AddListener(() => ChangePage(1));
+            ButtonAt("Detail/Swap").onClick.AddListener(() =>
             {
-                int index = i;
-                var row = CopyRow(slot, i, 146);
-                _slots.Add(row);
-                ButtonAt(row, "Earlier").onClick.AddListener(() => Move(index, -1));
-                ButtonAt(row, "Later").onClick.AddListener(() => Move(index, 1));
-                ButtonAt(row, "Bench").onClick.AddListener(() =>
-                {
-                    _draft.RemoveAt(index);
-                    RefreshRows();
-                });
-            }
-
-            var reserve = _panel.Find("Reserve/Row");
-            for (int i = 0; i < PartnerRoster.All.Count; i++)
-            {
-                int index = i;
-                var row = CopyRow(reserve, i, 73);
-                _rows.Add(row);
-                ButtonAt(row, "Deploy").onClick.AddListener(() =>
-                {
-                    _draft.Add(_reserve[index]);
-                    RefreshRows();
-                });
-            }
+                _swapping = !_swapping;
+                Refresh();
+            });
+            ButtonAt("Detail/Toggle").onClick.AddListener(ToggleMember);
         }
 
-        private static Transform CopyRow(Transform template, int index, int spacing)
+        private FormationCard[] CreateCards(string path, int count, int step)
         {
-            var row = (RectTransform)Instantiate(template, template.parent);
-            row.name = template.name + (index + 1);
-            row.anchoredPosition = Vector2.down * (index * spacing);
-            return row;
+            var template = _panel.Find(path).GetComponent<FormationCard>();
+            var cards = new FormationCard[count];
+            for (int i = 0; i < count; i++)
+            {
+                var card = Instantiate(template, template.transform.parent);
+                card.name = template.name + (i + 1);
+                ((RectTransform)card.transform).anchoredPosition = Vector2.right * (i * step);
+                cards[i] = card;
+            }
+            return cards;
         }
 
         public void Show(string newPartnerId, Action onApplied)
@@ -70,28 +69,38 @@ namespace OneJourney.Core
             _newPartnerId = newPartnerId;
             _onApplied = onApplied;
             _editable = RunSession.CanEditFormation;
+            _swapping = false;
+            _page = 0;
+            _selected = newPartnerId ?? _draft[0];
             gameObject.SetActive(true);
             transform.SetAsLastSibling();
-            FitPanel();
-            _apply.gameObject.SetActive(_editable);
-            Label(_cancel.transform, "Text", _editable ? "取消" : "关闭");
-            Label(_panel, "Mode", _editable ? "确认后生效" : "仅查看 · 可在地图或营地调整");
-            RefreshRows();
-            AccessibilityInputController.Instance?.PushModal(gameObject, _cancel,
-                () => { Close(); return true; }, _editable ? "确认编成后生效，Esc 取消修改。" : "Esc 关闭队伍。");
+            OnRectTransformDimensionsChange();
+            Label(_panel, "Location", RunSession.RegionDisplayName() +
+                (RunSession.CurrentState == GameState.Camp ? "营地" : "旅途"));
+            Label(_panel, "Cancel/Text", _editable ? "取消" : "关闭");
+            Label(_panel, "Hint", _editable ? "拖动上阵卡牌调整站位" : "当前仅可查看队伍");
+            Label(_panel, "Mode", _editable ? "编队不消耗营地行动" : "可在地图或营地调整编队");
+            Visible(_panel, "Apply", _editable);
+            Refresh();
+            AccessibilityInputController.Instance?.PushModal(gameObject, ButtonAt("Cancel"), Cancel, "Esc 取消");
         }
 
         private void OnRectTransformDimensionsChange()
         {
-            if (_panel != null) FitPanel();
+            if (_panel == null) return;
+            var bounds = ((RectTransform)transform).rect;
+            _panel.localScale = Vector3.one * Mathf.Min(bounds.width / _panel.rect.width, bounds.height / _panel.rect.height);
         }
 
-        private void FitPanel()
+        private bool Cancel()
         {
-            var bounds = ((RectTransform)transform).rect;
-            var panel = ((RectTransform)_panel).rect;
-            float scale = Mathf.Min(1f, bounds.width / panel.width, bounds.height / panel.height);
-            _panel.localScale = Vector3.one * scale;
+            if (_swapping)
+            {
+                _swapping = false;
+                Refresh();
+            }
+            else Close();
+            return true;
         }
 
         public void Close()
@@ -108,106 +117,190 @@ namespace OneJourney.Core
                 Label(_panel, "Notice", message);
                 return;
             }
-
             Close();
             _onApplied?.Invoke();
         }
 
-        private void Move(int index, int offset)
+        internal void SelectMember(string id)
         {
-            string id = _draft[index];
-            _draft.RemoveAt(index);
-            _draft.Insert(index + offset, id);
-            RefreshRows();
+            if (id == null) return;
+            if (_swapping)
+            {
+                Swap(_selected, id);
+                return;
+            }
+            _selected = id;
+            Refresh();
         }
 
-        private void RefreshRows()
+        internal void Swap(string from, string to)
         {
-            bool full = _draft.Count >= GameStartParameters.MaxPartySize;
+            int a = _draft.IndexOf(from);
+            int b = _draft.IndexOf(to);
+            if (!_editable || a < 0 || b < 0) return;
+            _draft[a] = to;
+            _draft[b] = from;
+            _selected = from;
+            _swapping = false;
+            Refresh();
+        }
+
+        private void ToggleMember()
+        {
+            var partner = PartnerRoster.Find(_selected);
+            if (!_editable || partner == null || !partner.IsAlive || _swapping) return;
+            if (_draft.Contains(_selected)) _draft.Remove(_selected);
+            else if (_draft.Count < GameStartParameters.MaxPartySize) _draft.Add(_selected);
+            Refresh();
+        }
+
+        private void ChangePage(int step)
+        {
+            int first = (_page + step) * PageSize;
+            if (first < 0 || first >= _reserve.Count || _swapping) return;
+            SelectMember(_reserve[first]);
+        }
+
+        private void Refresh()
+        {
             _reserve.Clear();
             foreach (var p in PartnerRoster.All)
                 if (p.IsRecruited && !_draft.Contains(p.Def.Id)) _reserve.Add(p.Def.Id);
 
-            Label(_panel, "ActiveTitle", $"出战顺序    {_draft.Count} / {GameStartParameters.MaxPartySize}");
-            Label(_panel, "BenchTitle", $"后备队员    {_reserve.Count}");
-            _panel.Find("Empty").gameObject.SetActive(_reserve.Count == 0);
+            int last = Mathf.Max(0, (_reserve.Count - 1) / PageSize);
+            int index = _reserve.IndexOf(_selected);
+            _page = index >= 0 ? index / PageSize : Mathf.Min(last, _page);
+            ButtonAt("Previous").interactable = _page > 0 && !_swapping;
+            ButtonAt("Next").interactable = _page < last && !_swapping;
+            Label(_panel, "ActiveTitle", $"上阵队伍  {_draft.Count}/{GameStartParameters.MaxPartySize}");
+            Label(_panel, "BenchTitle", $"后备伙伴  {_reserve.Count}");
+            Label(_panel, "Page", last == 0 ? "" : $"{_page + 1}/{last + 1}");
+            Visible(_panel, "Empty", _reserve.Count == 0);
             bool front = true;
-            for (int i = 0; i < _slots.Count; i++)
+            for (int i = 0; i < _slots.Length; i++)
             {
-                var row = _slots[i];
-                row.gameObject.SetActive(i < _draft.Count);
-                if (i >= _draft.Count) continue;
-                string id = _draft[i];
-                bool alive = ShowMember(row, id, true);
-                Label(row, "Position", front && alive ? "前排" : (i + 1).ToString("00"));
-                row.Find("Stripe").GetComponent<Image>().color = front && alive
-                    ? new Color(0.93f, 0.73f, 0.41f) : new Color(0.40f, 0.52f, 0.65f);
+                var card = _slots[i];
+                string id = i < _draft.Count ? _draft[i] : null;
+                card.gameObject.SetActive(true);
+                Visible(card.transform, "Empty", id == null);
+                Visible(card.transform, "Member", id != null);
+                card.GetComponent<Button>().interactable = id != null;
+                card.CanDrag = id != null && _editable && !_swapping;
+                card.MemberId = id;
+                if (id == null) continue;
+                bool alive = ShowMember(card, true);
+                var member = card.transform.Find("Member");
+                Label(member, "Number", (i + 1).ToString());
+                Label(member, "Position", front && alive ? "前排" : "上阵");
+                Visible(member, "Front", front && alive);
+                member.Find("Position").GetComponent<TMP_Text>().color = front && alive
+                    ? new Color32(42, 29, 12, 255) : new Color32(246, 222, 181, 255);
                 if (alive) front = false;
-                SetAction(row, "Earlier", _editable, i > 0);
-                SetAction(row, "Later", _editable, i < _draft.Count - 1);
-                SetAction(row, "Bench", _editable && id != PartnerRoster.PlayerId, true);
-                row.Find("Required").gameObject.SetActive(id == PartnerRoster.PlayerId);
             }
 
-            for (int i = 0; i < _rows.Count; i++)
+            for (int i = 0; i < PageSize; i++)
             {
-                var row = _rows[i];
-                row.gameObject.SetActive(i < _reserve.Count);
-                if (i >= _reserve.Count) continue;
-                bool alive = ShowMember(row, _reserve[i], false);
-                SetAction(row, "Deploy", _editable && alive, !full);
+                int pos = _page * PageSize + i;
+                var card = _rows[i];
+                card.gameObject.SetActive(pos < _reserve.Count);
+                if (pos >= _reserve.Count) continue;
+                card.MemberId = _reserve[pos];
+                card.GetComponent<Button>().interactable = !_swapping;
+                ShowMember(card, false);
             }
 
-            string notice = _editable ? "上阵和换位不消耗营地行动。" : "战斗、事件和奖励结算期间不能换位。";
-            if (_editable && full && _reserve.Count > 0) notice = "队伍已满，请先让一名伙伴下阵。";
-            if (_newPartnerId != null)
-            {
-                string state = _draft.Contains(_newPartnerId) ? " 已排入出战队伍。" : " 已加入后备，可选择上阵。";
-                notice = PartnerRoster.Find(_newPartnerId).Def.DisplayName + state + "  " + notice;
-            }
+            bool full = _draft.Count == GameStartParameters.MaxPartySize;
+            string notice = "";
+            if (_swapping) notice = "选择另一名上阵队员交换位置";
+            else if (!_editable) notice = "当前仅可查看";
+            else if (full && _reserve.Count > 0) notice = "队伍已满，请先下阵一名伙伴";
+            else if (_newPartnerId != null && _reserve.Contains(_newPartnerId))
+                notice = PartnerRoster.Find(_newPartnerId).Def.DisplayName + " 已加入后备";
             Label(_panel, "Notice", notice);
             AccessibilityInputController.Instance?.RefreshModalScope(gameObject);
         }
 
-        private bool ShowMember(Transform row, string id, bool active)
+        private bool ShowMember(FormationCard card, bool active)
         {
-            bool player = id == PartnerRoster.PlayerId;
-            var p = player ? null : PartnerRoster.Find(id);
+            string id = card.MemberId;
+            var p = PartnerRoster.Find(id);
             var unit = active && RunSession.CurrentState == GameState.Combat
                 ? CombatManager.PlayerTeam?.Find(u => u.Id == id) : null;
             int hp = unit?.CurrentHp ?? p?.CurrentHp ?? RunSession.PlayerHp;
             int max = unit?.EffectiveMaxHp ?? p?.EffectiveMaxHp ?? RunSession.PlayerMaxHp;
+            string displayName = p?.Def.DisplayName ?? "旅人";
+            var member = card.transform.Find("Member");
+            var art = Array.Find(_art, a => a.Id == id);
+            var portrait = member.Find("Crop/Portrait").GetComponent<Image>();
+            portrait.sprite = !active && art.ReservePortrait != null ? art.ReservePortrait : art.Portrait;
+            portrait.color = hp > 0 ? Color.white : Color.gray;
+            var area = ((RectTransform)portrait.transform.parent).rect;
+            Vector2 size = portrait.sprite.rect.size;
+            portrait.rectTransform.sizeDelta = size * Mathf.Max(area.width / size.x, area.height / size.y);
+            member.Find("Icon").GetComponent<Image>().sprite = art.RoleIcon;
+            Label(member, "Name", displayName);
+            if (active) Label(member, "Role", p?.Def.Role ?? "必上阵");
+            Visible(member, "New", id == _newPartnerId);
+            Visible(member, "Selected", id == _selected);
+            Meter(member, "Health", hp, max);
+            if (hp <= 0) Label(member, "Health/Value", "阵亡");
+            if (id != _selected) return hp > 0;
+
+            var detail = _panel.Find("Detail");
+            Label(detail, "Name", displayName);
+            Label(detail, "Role", p == null ? "主角  ·  必上阵" : p.Def.Trait + "  ·  " + p.Def.Role);
+            Meter(detail, "Health", hp, max);
+            Visible(detail, "Loyalty", p != null);
+            Visible(detail, "Required", p == null);
+            if (p != null) Meter(detail, "Loyalty", p.Loyalty, 100);
             int fatigue = unit?.Fatigue ?? p?.Fatigue ?? RunSession.PlayerFatigue;
             int disease = unit?.Disease ?? p?.Disease ?? RunSession.PlayerDisease;
-            string name = player ? "旅人" : p.Def.DisplayName;
-            Label(row, "Name", id == _newPartnerId ? name + " · 新" : name);
-            Label(row, "Role", player ? "主角" : p.Def.Role + " · " + p.Def.Trait);
-            Label(row, "Health", hp > 0 ? $"生命 {hp}/{max}" : "阵亡");
-            Label(row, "Status", $"疲劳 {fatigue}   疾病 {disease}" + (player ? "" : $"   忠诚 {p.Loyalty}"));
-            if (active)
-            {
-                var track = (RectTransform)row.Find("Track");
-                var fill = (RectTransform)track.Find("Fill");
-                fill.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, track.rect.width * Mathf.Clamp01((float)hp / max));
-            }
+            var states = new List<string>();
+            if (fatigue > 0) states.Add($"疲劳 ×{fatigue}");
+            if (disease > 0) states.Add($"疾病 ×{disease}");
+            if (unit != null && unit.Bleed > 0) states.Add($"流血 ×{unit.Bleed}");
+            Label(detail, "Status", hp <= 0 ? "已阵亡" : states.Count == 0 ? "状态良好" : string.Join("   ", states));
+            Label(detail, "Trait", p?.Def.Trait ?? "旅人");
+            Label(detail, "Effect", p?.Def.PassiveText ?? "可自由换位，也可独自出战。");
+            detail.Find("Emblem").GetComponent<Image>().sprite = art.RoleIcon;
+            Visible(detail, "Swap", _editable && active);
+            SetEnabled("Detail/Swap", _draft.Count > 1);
+            Label(detail, "Swap/Text", _swapping ? "取消换位" : "换位");
+            Visible(detail, "Toggle", _editable && p != null);
+            SetEnabled("Detail/Toggle", hp > 0 && !_swapping &&
+                (active || _draft.Count < GameStartParameters.MaxPartySize));
+            Label(detail, "Toggle/Text", active ? "下阵" : "上阵");
+            detail.Find("Toggle/Arrow").localScale = new Vector3(1, active ? 1 : -1, 1);
             return hp > 0;
         }
 
-        private static void Label(Transform row, string path, string value)
+        private static void Meter(Transform parent, string path, int value, int max)
         {
-            row.Find(path).GetComponent<TMP_Text>().text = value;
+            var meter = parent.Find(path);
+            Label(meter, "Value", $"{value}/{max}");
+            meter.Find("Fill").GetComponent<Image>().fillAmount = Mathf.Clamp01((float)value / max);
         }
 
-        private static Button ButtonAt(Transform row, string path)
+        private static void Label(Transform parent, string path, string value)
         {
-            return row.Find(path).GetComponent<Button>();
+            parent.Find(path).GetComponent<TMP_Text>().text = value;
         }
 
-        private static void SetAction(Transform row, string path, bool visible, bool enabled)
+        private static void Visible(Transform parent, string path, bool visible)
         {
-            var button = ButtonAt(row, path);
-            button.gameObject.SetActive(visible);
+            parent.Find(path).gameObject.SetActive(visible);
+        }
+
+        private void SetEnabled(string path, bool enabled)
+        {
+            var button = ButtonAt(path);
             button.interactable = enabled;
+            button.GetComponent<CanvasGroup>().alpha = enabled ? 1 : 0.45f;
+        }
+
+        private Button ButtonAt(string path)
+        {
+            return _panel.Find(path).GetComponent<Button>();
         }
     }
 }

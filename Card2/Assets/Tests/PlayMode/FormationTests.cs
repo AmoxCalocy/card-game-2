@@ -48,14 +48,17 @@ namespace OneJourney.Tests.PlayMode
             yield return null;
             Click("FormationButton");
             yield return null;
-            Assert.AreEqual("旅人", Label("Active/Slot2/Name"));
-            AssertHidden("Active/Slot2/Bench");
-            Click("Active/Slot2/Earlier");
-            Assert.AreEqual("旅人", Label("Active/Slot1/Name"));
+            Assert.AreEqual("旅人", Label("Active/Slot2/Member/Name"));
+            Click("Active/Slot2");
+            AssertHidden("Detail/Toggle");
+            Click("Detail/Swap");
+            Click("Active/Slot1");
+            Assert.AreEqual("旅人", Label("Active/Slot1/Member/Name"));
             Click("Panel/Cancel");
             CollectionAssert.AreEqual(new[] { "P01", "PLAYER" }, PartnerRoster.FormationIds());
             Click("FormationButton");
-            Click("Active/Slot1/Later");
+            Click("Detail/Swap");
+            Click("Active/Slot2");
             Click("Panel/Apply");
             Assert.IsNull(UnityEngine.Object.FindObjectOfType<FormationView>());
             RunSession.Reset();
@@ -65,6 +68,42 @@ namespace OneJourney.Tests.PlayMode
             RunSession.TryMoveToNode(index);
             Assert.IsTrue(RunSession.StartNodeCombat(RegionMap.Nodes[index]));
             Assert.IsTrue(CombatManager.PlayerTeam[0].IsPlayerCharacter);
+        }
+
+        [UnityTest]
+        public IEnumerator DragCard_ActiveSlots_ChangesDraftUntilClosed()
+        {
+            RunSession.StartNewGame(24680);
+            RunSession.Reset();
+            Click("Button_继续游戏");
+            yield return null;
+            Click("FormationButton");
+            yield return null;
+            var first = GameObject.Find("Active/Slot1");
+            var second = GameObject.Find("Active/Slot2");
+            var pointer = new PointerEventData(EventSystem.current)
+            {
+                pressPosition = Center(first),
+                position = Center(second),
+                button = PointerEventData.InputButton.Left
+            };
+            ExecuteEvents.Execute(first, pointer, ExecuteEvents.beginDragHandler);
+            ExecuteEvents.Execute(first, pointer, ExecuteEvents.dragHandler);
+            Assert.Less(Vector2.Distance(Center(first), pointer.position), 1f);
+            var hits = new System.Collections.Generic.List<RaycastResult>();
+            EventSystem.current.RaycastAll(pointer, hits);
+            pointer.pointerCurrentRaycast = hits.First();
+            ExecuteEvents.Execute(first, pointer, ExecuteEvents.endDragHandler);
+            Assert.AreEqual("旅人", Label("Active/Slot1/Member/Name"));
+            Assert.AreEqual("阿德里安", Label("Detail/Name"));
+            Click("Panel/Close");
+            CollectionAssert.AreEqual(new[] { "P01", "PLAYER" }, PartnerRoster.FormationIds());
+        }
+
+        private static Vector2 Center(GameObject card)
+        {
+            var rect = (RectTransform)card.transform;
+            return RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
         }
 
         [UnityTest]
@@ -81,19 +120,24 @@ namespace OneJourney.Tests.PlayMode
             Click("FormationButton");
             yield return null;
             AssertHidden("Apply");
-            AssertHidden("Active/Slot1/Later");
+            Click("Active/Slot1");
+            AssertHidden("Detail/Swap");
+            AssertHidden("Detail/Toggle");
             Click("Panel/Cancel");
             Click("EventDynamic_Option_带回");
             yield return null;
             Assert.AreEqual(GameState.Map, RunSession.CurrentState);
             Assert.IsNull(RunSession.NewPartnerId);
-            StringAssert.Contains("诺克斯", Label("Reserve/Row1/Name"));
+            Assert.AreEqual("诺克斯", Label("Reserve/Row1/Member/Name"));
+            Assert.AreEqual("诺克斯", Label("Detail/Name"));
             Assert.IsFalse(PartnerRoster.Find("P03").IsInActiveTeam);
-            Click("Reserve/Row1/Deploy");
+            Click("Detail/Toggle");
             yield return null;
-            Click("Active/Slot3/Earlier");
-            Click("Active/Slot2/Earlier");
-            Assert.AreEqual("前排", Label("Active/Slot1/Position"));
+            Click("Detail/Swap");
+            Click("Active/Slot2");
+            Click("Detail/Swap");
+            Click("Active/Slot1");
+            Assert.AreEqual("前排", Label("Active/Slot1/Member/Position"));
             Click("Panel/Apply");
             CollectionAssert.AreEqual(new[] { "P03", "P01", "PLAYER" }, PartnerRoster.FormationIds());
             Click("FormationButton");
@@ -114,9 +158,17 @@ namespace OneJourney.Tests.PlayMode
             yield return null;
             Click("FormationButton");
             yield return null;
-            Assert.IsFalse(GameObject.Find("Reserve/Row1/Deploy").GetComponent<Button>().IsInteractable());
-            Click("Active/Slot1/Bench");
-            Click("Reserve/Row2/Deploy");
+            Assert.AreEqual("布蕾", Label("Reserve/Row5/Member/Name"));
+            Click("Reserve/Row1");
+            Assert.IsFalse(GameObject.Find("Detail/Toggle").GetComponent<Button>().IsInteractable());
+            Click("Active/Slot1");
+            Click("Detail/Toggle");
+            Click("Panel/Next");
+            Assert.AreEqual("布蕾", Label("Detail/Name"));
+            AssertHidden("Reserve/Row2");
+            Click("Panel/Previous");
+            Click("Reserve/Row2");
+            Click("Detail/Toggle");
             Canvas.ForceUpdateCanvases();
             foreach (var label in UnityEngine.Object.FindObjectOfType<FormationView>().GetComponentsInChildren<TMP_Text>())
                 Assert.IsFalse(label.isTextOverflowing, label.text);
