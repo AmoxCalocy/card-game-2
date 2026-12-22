@@ -4,7 +4,7 @@ injectMode: inherit
 aiEditMode: inherit
 ---
 
-# 架构与文件职责（截至 2026-12-21）
+# 架构与文件职责（截至 2026-12-22）
 
 ## 目录与程序集
 - `Assets/Scripts/Core/` — 核心运行时逻辑（程序集 OneJourney.Core，无外部引用）。
@@ -76,7 +76,7 @@ aiEditMode: inherit
 - `RewardResolver.cs` — 战斗奖励（A2-16）：按遭遇类型生成资源+卡牌选项；`PendingOptions`/`ClaimCard`（先校验容量并加入牌组，成功后只移除卡牌选项，遗物保留——A2-23 起卡牌与遗物各选一个）/`ClaimRelic`（领取后只移除遗物选项，卡牌保留）/`SkipReward`/`Clear`；A2-20：资源奖励由 `RunSession.ApplyCombatRewards` 在胜利时钳制入账（跳过只放弃卡牌）；A2-21：池逻辑重构为 `BuildRegionPool(region, commonOnly)`（区域来源卡 + 建筑奖励卡 B03：C04/C11、B04：C34/C37/C40 跨区域进池），新增 `RewardPoolContains(region, cardId)` 池内容直查；A2-22：遗物奖励（配置表 §5.1）精英 +2 件、首领 +3 件（`GenerateRelicOptions`：未持有池、已持有不重复、BossOnly 仅首领出），`RewardOption.RelicId`。
 - `PartnerDef.cs` / `PartnerRoster.cs` — 管理 8 名伙伴的招募、上阵、生命、疾病、疲劳和忠诚度。`FormationIds` 将旅人插入伙伴序列，`SetFormation` 校验旅人恰好一位、总人数不超过 4、伙伴已招募且存活、ID 无重复。`BuildCombatTeam` 按确认的站位建队。`SyncFromCombat` 移除阵亡伙伴时保留其余队员的相对顺序。
 - `RunSession.TryApplyFormation` 只接受地图和营地的调整，确认后写入对应安全检查点，写入失败恢复原队伍。编队不消耗营地行动。存档沿用第 2 版，旧档缺少 `PlayerPosition` 时按默认第二位恢复，若没有上阵伙伴则沿用旧版的存活阿德里安补位规则。新档以位置 1 和空伙伴列表记录旅人独行。
-- `FormationView.cs` / `Assets/Prefabs/FormationOverlay.prefab` — `SampleScene` 的 `GameUi` 持有弹窗引用，地图、营地、事件以及 `BattleView` 的战斗和奖励页共用入口。地图和营地支持前移、后移、上阵和下阵，取消或 Esc 放弃草稿。其他页面仅查看，战斗中展示实时状态。营地按已确认顺序排列队员，后备列在末尾。
+- `FormationView.cs` / `Assets/Prefabs/FormationOverlay.prefab` — `SampleScene` 的 `GameUi` 持有全屏队伍管理面板引用。地图和营地可编辑，事件、战斗和奖励页只读。营地按已确认顺序排列队员，后备列在末尾。
 - `RunSession.ApplyRecruitment` 处理事件直接招募和事件战斗胜利招募。新伙伴进入后备，`NewPartnerId` 让 `GameUi` 在返回地图时自动打开一次编队面板。重复招募按原规则增加忠诚度，且不触发弹窗。
 - `CardCatalogTests.cs` — 覆盖卡牌定义、出牌流程、格挡数值、包扎打出与未打出时的去向、满手时先抽再弃的实际张数。
 - `PartnerRosterTests.cs` — 16 个 EditMode 用例（A2-15）：数据完整性/招募/上阵上限/未招募拒绝/死亡拒绝/BuildCombatTeam/SyncFromCombat/Clear。
@@ -94,16 +94,26 @@ aiEditMode: inherit
 - `Assets/Prefabs/MapNode.prefab` / `MapNodeView.cs` — 单个地图节点模板与视觉状态组件：未来/可达/当前/已访问四态，节点类型徽标、层数和状态文字；只有可达节点可交互，首次点击进入选中态，第二次点击通过回调交给 `GameUi.OnMapNodeClicked` 执行领域移动，`Esc` 可取消首次选择。
 - `GameUi.RefreshMapPage` — `GameUi` 与地图 View 的适配层：传入 `RegionMap.Nodes/Path/VisitedIndexes/ReachableNext`、当前资源与风险文本；旧 `MapNodes` 纵向按钮生成逻辑已删除，地图规则仍全部归 `RegionMap`/`RunSession`。
 
+## 队伍管理界面（2026-12-22）
+- `FormationView` 按画布可用空间等比缩放面板。左侧用 `Active/Slot` 和 `Reserve/Row` 两个模板展示 4 个上阵位和每页 5 名后备。选中新招募或刚下阵的伙伴时自动翻到对应页。首名存活队员标记为前排。右侧 `Detail` 显示所选队员的生命、忠诚度、状态和特质说明，战斗时优先读取战斗副本。协同技暂未开放。
+- `FormationCard.cs` 处理选中和上阵卡拖放。拖到另一名上阵队员或使用“换位”后选择目标均交换两个位置。换位选人时 Esc 先退出选人。取消、关闭或普通浏览时按 Esc 放弃草稿，只有“确认编队”调用 `RunSession.TryApplyFormation`。满员时仍须先下阵，旅人不可下阵，阵亡伙伴不可上阵。
+- `FormationFrame.cs` 绘制切角框和渐变。临时图集 `Assets/Art/UI/FormationPlaceholder.png` 按 Sprite 切片使用。正式立绘可在预制体的 `FormationView._art` 中按角色 ID 替换 `Portrait`、可选的 `ReservePortrait` 和 `RoleIcon`。背景和按钮图标直接绑定在预制体的 Image 上。
+- `FormationTests.cs` 覆盖拖动与按钮换位、取消、确认读档、只读查看、新伙伴定位、满员限制、后备翻页和营地队伍刷新。
+
 ## 常驻牌组与遗物
-- `InventoryView` 维护出战卡和装备槽的本地草稿，切换标签保留修改。`RunSession.TryApplyLoadout` 在地图与营地校验可编辑状态、卡牌副本数、出战与备用容量、装备归属和槽位。两页一次提交并写入安全检查点，写盘失败恢复原配置。只读页面不生成可用的调整按钮。
+- `InventoryView.cs` 负责 `InventoryOverlay.prefab` 下的牌组页 `DeckPanel` 和遗物页 `Panel`，统一缩放、切换标签和管理草稿。切换标签保留两页修改，取消或关闭放弃两页草稿。按 Esc 优先退出排序菜单、交换或替换选择，再次按 Esc 关闭面板。
+- 地图与营地可编辑，事件、战斗和奖励页只读。确认配置时，`RunSession.TryApplyLoadout` 校验当前状态、卡牌副本数、出战与备用容量、装备归属和槽位。两页一次提交并写入安全检查点，写盘失败恢复原配置。
 - 存档版本仍为 2。`HasLoadout` 区分旧档和主动清空装备。`ActiveCards` 及 `EquippedRelicIds` 保存确认顺序。旧档按持有列表取前 15 张出战，按已解锁槽位从遗物列表开头装备，超额同名牌保留。`CampaignSaveValidator` 在恢复前核对两份列表。
 - `RunSession.CampCardService` 通过副本结算永久删牌或同名升级，验证营地、建筑、财富和下限。先消耗免费升级机会，再按配置收费。操作失败回滚财富、牌组和免费次数。确认弹窗显示成本、删牌后补位或升级预览。服务独立于免费行动。
 - `GameUi.AddJourneyButtons` 在地图、营地、事件、战斗和奖励页并列放置「队伍」「牌组」「遗物」。`SampleScene` 的 `GameUi` 持有 `InventoryOverlay.prefab` 引用，首次打开时实例化 `InventoryView`。营地原有「牌组管理」也打开该窗口。切页时关闭弹窗，Esc 只退出当前弹窗，焦点交回原页面。
 - `GameUi.OpenInventory` 首次打开面板时检查 `_inventoryPrefab`。若导入新资源后已打开的场景仍缺少引用，仅在 Unity 编辑器内通过 `AssetDatabase.LoadAssetAtPath` 从 `Assets/Prefabs/InventoryOverlay.prefab` 重新取得并缓存 `InventoryView`。正式版依赖 `SampleScene` 的序列化绑定。引用仍为空时记录明确错误并停止实例化。
-- 牌组页从 `RunSession.CampaignDeck` 读取战役牌组，按 ID 合并同名卡并统计数量，标明初始卡和升级状态。手牌、奖励与牌组共用 `CardDef.RoleName` 和 `RarityName`。类别筛选、费用排序及每页 8 种的翻页只改变显示顺序。战斗中额外显示手牌、抽牌堆、弃牌堆和耗尽区数量。
-- 遗物页从 `RunSession.Relics` 读取实际持有的遗物，按探索或战斗筛选。效果来自 `RelicCatalog`，区域次数读取 `RunSession` 的铁锅、医师药箱和商队印记状态，战斗次数读取 `CombatManager` 的狼牙坠饰和指挥旗状态。每次打开都重新读取，领取奖励后即可查看。
-- 营地内可从牌组页转入铁匠铺的升级选牌流程，或从遗物页转入医师药箱选人流程。原有资格、目标和次数限制继续生效。药箱仅在移除疾病或疲劳成功后扣除机会并写入营地存档。浏览窗口不改变资源、抽牌顺序或存档结构。
-- `InventoryTests.cs`、`BossRewardTests.cs` 使用独立临时存档和引导键，覆盖满牌组筛选与翻页、装备槽解锁提示、跨页取消与确认、永久删牌扣费、营地服务、战斗只读和事件与奖励上下文。`OpenRelics_MissingEditorReference_RestoresOverlayAndShowsSavedRelics` 模拟编辑器引用丢失，验证读档后两件遗物均可见且牌组仍可打开。
+- `DeckPanelView.cs` 从 `RunSession.CampaignDeck` 读取持有列表，逐张扣除出战草稿中的副本来重建备用栏。两栏各 3 列 × 5 行，独立排序和筛选。`DeckCardTile.cs` 保留副本在原列表中的索引，拖动或点选交换时只处理目标副本。中间箭头可在容量和出战下限允许时移动单张。排序和筛选不改变抽牌顺序。
+- 牌组详情用 `CardCatalog.ForCampaign` 展示费用、类别、稀有度和效果，标明初始与升级状态，分别统计同名卡的出战和备用张数。面板显示出战均费，战斗中额外显示手牌、抽牌堆、弃牌堆和耗尽区数量。
+- `RelicPanelView.cs` 按 `RunSession.RelicSlots` 标记可用槽位，第三槽在击败草原首领后解锁。收藏栏从 `RunSession.Relics` 排除草稿中已装备的遗物，每页 3 列 × 2 行，可切换未装备、探索和战斗筛选。`RelicTile.cs` 处理选择与拖放，支持装备、换位、替换和卸下。卸下后后续装备前移，收藏栏定位到刚卸下的遗物。
+- 遗物详情对照草稿和已确认装备显示待确认状态。效果来自 `RelicCatalog`，区域次数读取 `RunSession` 的铁锅、医师药箱和商队印记状态，战斗触发记录读取 `CombatManager` 的狼牙坠饰和指挥旗状态。换装不重置区域次数。
+- 两页没有待确认的改动时，营地可按原条件使用永久删牌、铁匠铺升级或医师药箱治疗。药箱仅在移除疾病或疲劳成功后扣除机会并写入营地存档。
+- 临时图集 `Assets/Art/UI/DeckArtPlaceholder.png` 与 `RelicPlaceholder.png` 按 Sprite 切片使用。在预制体上按 ID 替换 `DeckPanelView._art` 的缩略图和插画、`RelicPanelView._art` 的图标、底座和详情图。`RelicArtwork.cs` 负责图像边缘渐隐。
+- `InventoryTests.cs`、`BossRewardTests.cs` 使用独立临时存档和引导键，覆盖双栏独立筛选与排序、满栏单张交换、出战下限、锁定槽保护、全部卸下后翻页、跨页取消与确认、永久删牌扣费、营地服务、战斗只读和事件与奖励上下文。`OpenRelics_MissingEditorReference_RestoresOverlayAndShowsSavedRelics` 模拟编辑器引用丢失，验证读档后两件遗物均可见且牌组仍可打开。
 
 ## 遗物系统（A2-22）
 - `RelicCatalog.cs` — 8 件遗物静态目录（配置表 §7）：`RelicDef`（Id/DisplayName/EffectText/BossOnly）；R01 旅人罗盘（选中节点时汇总后续路线，和上阵的 P03 不叠加）/R02 铁锅（每区域首次进营地粮 +4）/R03 琥珀护符（每场战斗开始全队 +3 护甲）/R04 医师药箱（每区域可在营地移除疾病或疲劳一次）/R05 商队印记（每区域首次事件财富 +5）/R06 狼牙坠饰（每场首次普通伤害 +3）/R07 指挥旗（每场首张战术卡 -1 费）/R08 不熄灯（BossOnly，首领战开始 +2 士气）。
@@ -137,6 +147,7 @@ aiEditMode: inherit
 - `TutorialProgressServiceTests.cs` — 7 个 EditMode 用例：主题与帮助目录顺序、单主题幂等与重载、跳过全部、新局清零、手动重置、机制数据不变；A3-26 完整回归基线为 358/358。
 
 ## 基础无障碍与输入（A3-27）
+- 自动化测试已通过，用户于 2026-12-22 确认键盘与鼠标专项手动验收通过。
 - `AccessibilityInputController.cs` — 场景级输入与焦点协调器：维护页面上下文和模态上下文；页面显示或动态列表重建后选择首个/上次有效 `Selectable`；方向键沿用 `StandaloneInputModule`，额外支持 `Tab / Shift+Tab` 循环、`Esc` 上一步取消、`H / F1` 打开规则说明，并在焦点进入 ScrollRect 子项时调整 Content 位置保证可见。
 - 同文件 `AccessibilityFocusIndicator` — 运行时为每个可交互 `Selectable` 的目标 Graphic 追加独立金色 Outline，选中时启用、失焦时关闭，不覆盖 Prefab 自带描边与颜色。`AccessibleName` 只用于内部识别和自动化检查，不在正式界面显示。
 - `AccessibilityOverlayView.cs` / `Assets/Prefabs/AccessibilityOverlay.prefab` — 全屏透明覆盖层，仅保留 `ConfirmationRoot` 安全确认模态框及确认/取消按钮；确认框默认选择“取消”。用户明确不需要“当前焦点”和快捷键提示，因此 `InputHintPanel` 默认关闭且 `SetHints`/`SetHintPlacement` 不会重新启用。
