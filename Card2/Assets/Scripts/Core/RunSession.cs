@@ -91,10 +91,17 @@ namespace OneJourney.Core
         public static readonly List<string> Relics = new List<string>();
         private static readonly List<string> Equipped = new List<string>();
         public static IReadOnlyList<string> EquippedRelics => Equipped;
-        public static int RelicSlots => SlotsFor(GrasslandBossDefeated);
-        internal static int SlotsFor(bool unlocked) => unlocked
-            ? JourneyRules.Current.UnlockedSlots : JourneyRules.Current.InitialSlots;
-        public static bool IsEquipped(string id) => HasRelic(id) && Equipped.Contains(id);
+        public static bool RelicManagementUnlocked => RelicSlots > 0;
+        public static int RelicSlots => SlotsFor(GrasslandBossDefeated, JungleEliteDefeated);
+
+        internal static int SlotsFor(bool plainsBoss, bool jungleElite)
+        {
+            var rules = JourneyRules.Current;
+            if (!plainsBoss) return rules.InitialSlots;
+            return jungleElite ? rules.JungleEliteSlots : rules.PlainsBossSlots;
+        }
+
+        public static bool IsEquipped(string id) => RelicManagementUnlocked && HasRelic(id) && Equipped.Contains(id);
 
         /// <summary>本局已完成的事件 ID，作为后续事件分支与存档迁移的稳定标记。</summary>
         public static readonly List<string> EventFlags = new List<string>();
@@ -109,8 +116,9 @@ namespace OneJourney.Core
         /// <summary>本局已建造的建筑 ID（去重，一栋只能建一次）。</summary>
         public static readonly List<string> BuiltBuildings = new List<string>();
 
-        /// <summary>草原首领已击败（城镇建筑前置；首领遭遇胜利时置位）。</summary>
+        /// <summary>击败草原首领后开放城镇建筑和遗物管理。</summary>
         public static bool GrasslandBossDefeated { get; private set; }
+        public static bool JungleEliteDefeated { get; private set; }
 
         private static bool _campBonusUsedThisRegion;        // B01：本区域首次进营地奖励已用
         private static bool _eventWealthBonusUsedThisRegion; // B05：本区域首次事件财富加成已用
@@ -167,7 +175,8 @@ namespace OneJourney.Core
             RunRecord.Clear();
             RecordsList.Clear();
             InitCampaignResources();
-            PartnerRoster.InitializeStartingTeam();
+            PartnerRoster.Clear();
+            JungleEliteDefeated = false;
             GrasslandBossDefeated = false; // 新局首领击败标记清零（测试入口间保留的进度在新局不继承）
             Equipped.Clear();
             Relics.Clear(); // 新局遗物清零（测试入口间保留的遗物在新局不继承）
@@ -206,7 +215,7 @@ namespace OneJourney.Core
             RunRecord.Clear();
             RecordsList.Clear();
             InitCampaignResources();
-            if (page == GameState.Map || page == GameState.Camp) PartnerRoster.InitializeStartingTeam();
+            if (page == GameState.Map || page == GameState.Camp) PartnerRoster.Clear();
             RecordResolution("测试入口", "直接进入" + DisplayName(page), "随机种子 " + Seed);
 
             if (page == GameState.Combat)
@@ -283,7 +292,7 @@ namespace OneJourney.Core
 
         private static void InitTestCombat()
         {
-            PartnerRoster.InitializeStartingTeam();
+            PartnerRoster.Clear();
             var player = CreateCampaignPlayer();
             var team = PartnerRoster.BuildCombatTeam(player);
 
@@ -296,7 +305,7 @@ namespace OneJourney.Core
             var deck = CampaignDeck.CloneCardList();
             // 先设遭遇类型（战斗内遗物/奖励按此判断），再初始化战斗
             CombatManager.CurrentEncounterType = cfg.Type;
-            CombatManager.Init(team, enemies, deck);
+            CombatManager.Init(team, enemies, deck, cfg.Region);
 
             RecordResolution(
                 "战斗初始化",
@@ -420,8 +429,25 @@ namespace OneJourney.Core
         public static bool StartEventFromNode(RegionMapNode node)
         {
             if (node == null || node.EventPoolIds == null || node.EventPoolIds.Length == 0) return false;
-            string eventId = node.EventPoolIds[Random.Next(node.EventPoolIds.Length)];
-            return StartEvent(eventId);
+            string eventId = Random.WeightedPick(node.EventPoolIds, EventDrawWeight, out _);
+            if (eventId != null) return StartEvent(eventId);
+
+            // 若节点池只含已招募的伙伴，用本区域的普通事件兜底。
+            var fallback = Array.FindAll(EventCatalog.All, e => e.Region == RegionMap.Region && e.RecruitPartnerId == null);
+            return fallback.Length > 0 && StartEvent(fallback[Random.Next(fallback.Length)].Id);
+        }
+
+        private static int EventDrawWeight(string eventId)
+        {
+            var rules = JourneyRules.Current;
+            string partnerId = EventCatalog.Find(eventId)?.RecruitPartnerId;
+            var partner = partnerId == null ? null : PartnerRoster.Find(partnerId);
+            if (partner == null) return rules.EventWeight;
+            if (partner.IsRecruited) return 0;
+
+            // 每次放弃都乘以保留比例，未招募前至少保留一个抽取单位。
+            double factor = rules.DeclinedRecruitmentWeightPercent / 100.0;
+            return Math.Max(1, (int)Math.Round(rules.EventWeight * Math.Pow(factor, partner.RecruitmentDeclines)));
         }
 
         /// <summary>进入指定事件（Event 状态）。返回是否成功。</summary>
@@ -771,9 +797,7 @@ namespace OneJourney.Core
 
             ApplyRecruitment(opt.VictoryBonusPartnerId, -1, effects);
 
-            if (!string.IsNullOrEmpty(CurrentEvent.Id) && !EventFlags.Contains(CurrentEvent.Id))
-                EventFlags.Add(CurrentEvent.Id);
-            CurrentEvent = null;
+            RecordEventCompletion();
             string result = effects.Count > 0 ? string.Join("；", effects) : opt.ResultText;
             RecordResolution("事件", "事件战斗胜利", result);
         }
@@ -873,14 +897,26 @@ namespace OneJourney.Core
         public static void SetBossDefeatedForTest(bool value)
         {
             GrasslandBossDefeated = value;
+            if (!value)
+            {
+                JungleEliteDefeated = false;
+                Equipped.Clear();
+            }
         }
 
-        /// <summary>首领遭遇胜利时调用（城镇建筑前置解锁）。</summary>
+        /// <summary>草原首领胜利后立即开放遗物管理，领取奖励时即可装备。</summary>
         public static void MarkGrasslandBossDefeated()
         {
             if (GrasslandBossDefeated) return;
             GrasslandBossDefeated = true;
-            RecordResolution("建筑", "解锁城镇建筑", "草原首领已击败，可建造城镇建筑");
+            RecordResolution("旅途", "击败草原首领", "已解锁城镇建筑、遗物管理和第一个遗物槽位");
+        }
+
+        internal static void MarkJungleEliteDefeated()
+        {
+            if (!GrasslandBossDefeated || JungleEliteDefeated) return;
+            JungleEliteDefeated = true;
+            RecordResolution("旅途", "击败密林精英", "已解锁第二个遗物槽位");
         }
 
         /// <summary>建造前置校验：返回禁用原因；可建造时返回 null。</summary>
@@ -1313,13 +1349,22 @@ namespace OneJourney.Core
             return string.Join("；", effects);
         }
 
+        // 即时选项与事件战斗均在发放招募奖励后结算一次。
+        private static void RecordEventCompletion()
+        {
+            if (CurrentEvent == null) return;
+            if (!EventFlags.Contains(CurrentEvent.Id)) EventFlags.Add(CurrentEvent.Id);
+            string partnerId = CurrentEvent.RecruitPartnerId;
+            var partner = partnerId == null ? null : PartnerRoster.Find(partnerId);
+            if (partner != null && !partner.IsRecruited) partner.RecruitmentDeclines++;
+            CurrentEvent = null;
+        }
+
         /// <summary>事件结算完成：回到地图（若地图存在）。</summary>
         private static void FinishEvent(EventOptionDef opt)
         {
             string evtName = CurrentEvent != null ? CurrentEvent.DisplayName : "事件";
-            if (CurrentEvent != null && !string.IsNullOrEmpty(CurrentEvent.Id) && !EventFlags.Contains(CurrentEvent.Id))
-                EventFlags.Add(CurrentEvent.Id);
-            CurrentEvent = null;
+            RecordEventCompletion();
             RunRecord.Log(RecordCategory.EventChoice, "事件 " + evtName + " 结算完成");
             if (RegionMap.IsGenerated)
             {
@@ -1466,7 +1511,7 @@ namespace OneJourney.Core
             CombatManager.CurrentEncounterType = node.Type == NodeType.Boss
                 ? EncounterConfig.EncounterType.Boss
                 : (node.Type == NodeType.Elite ? EncounterConfig.EncounterType.Elite : EncounterConfig.EncounterType.Normal);
-            CombatManager.Init(team, enemies, deck);
+            CombatManager.Init(team, enemies, deck, RegionMap.Region);
             // 状态转移：奖励/地图等状态进入 Combat（失败则不应返回成功）
             if (!GameFlow.TryTransition(GameState.Combat, "进入" + RegionMapNode.NodeTypeName(node.Type) + "节点"))
             {
@@ -1646,7 +1691,8 @@ namespace OneJourney.Core
                 Equipped.AddRange(oldRelics);
                 return false;
             }
-            message = $"已保存出战 {active.Count} 张，装备 {Equipped.Count} 件";
+            message = $"已保存出战 {active.Count} 张";
+            if (RelicManagementUnlocked) message += $"，装备 {Equipped.Count} 件";
             RecordResolution("旅途", "调整配置", message);
             return true;
         }
@@ -1912,6 +1958,7 @@ namespace OneJourney.Core
                 Flags = new CampaignFlagSaveData
                 {
                     GrasslandBossDefeated = GrasslandBossDefeated,
+                    JungleEliteDefeated = JungleEliteDefeated,
                     UsedCampAction = UsedCampAction,
                     SharpenPending = SharpenPending,
                     EquipPending = EquipPending,
@@ -1951,6 +1998,8 @@ namespace OneJourney.Core
             CampaignDeck = new CampaignDeck(data.Deck.Cards);
             foreach (string id in data.Deck.UpgradedCardIds) CampaignDeck.UpgradedCards.Add(id);
             PartnerRoster.RestoreSaveData(data.Partners, data.ActivePartnerIds, data.PlayerPosition);
+            GrasslandBossDefeated = data.Flags.GrasslandBossDefeated;
+            JungleEliteDefeated = data.Flags.JungleEliteDefeated;
             Relics.AddRange(data.RelicIds);
             if (data.HasLoadout)
             {
@@ -1959,13 +2008,11 @@ namespace OneJourney.Core
             }
             else
             {
-                int slots = SlotsFor(data.Flags.GrasslandBossDefeated);
-                Equipped.AddRange(Relics.GetRange(0, Math.Min(slots, Relics.Count)));
+                Equipped.AddRange(Relics.GetRange(0, Math.Min(RelicSlots, Relics.Count)));
             }
             BuiltBuildings.AddRange(data.BuildingIds);
             EventFlags.AddRange(data.EventFlags);
 
-            GrasslandBossDefeated = data.Flags.GrasslandBossDefeated;
             _campBonusUsedThisRegion = data.Flags.CampBonusUsedThisRegion;
             _eventWealthBonusUsedThisRegion = data.Flags.EventWealthBonusUsedThisRegion;
             _freeUpgradePending = data.Flags.FreeUpgradePending;
@@ -2025,6 +2072,7 @@ namespace OneJourney.Core
             Relics.Clear();
             BuiltBuildings.Clear();
             EventFlags.Clear();
+            JungleEliteDefeated = false;
             GrasslandBossDefeated = false;
             _campBonusUsedThisRegion = false;
             _eventWealthBonusUsedThisRegion = false;

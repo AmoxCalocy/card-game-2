@@ -38,6 +38,7 @@ namespace OneJourney.Core
         private FormationView _formation;
         [SerializeField] private InventoryView _inventoryPrefab;
         private InventoryView _inventory;
+        private readonly List<GameObject> _relicButtons = new List<GameObject>();
 
         [Header("营地页（A2-21 / 布局优化）")]
         [SerializeField] private Transform _campOptionContainer;
@@ -162,9 +163,11 @@ namespace OneJourney.Core
             var template = _mapPageView.transform.Find("HeaderPanel/HelpButton").GetComponent<Button>();
             Add("FormationButton", "队伍", -1, OpenFormation);
             Add("DeckButton", "牌组", 0, () => OpenInventory(false));
-            Add("RelicsButton", "遗物", 1, () => OpenInventory(true));
+            var relics = Add("RelicsButton", "遗物", 1, () => OpenInventory(true));
+            _relicButtons.Add(relics);
+            relics.SetActive(RunSession.RelicManagementUnlocked);
 
-            void Add(string name, string title, int offset, UnityEngine.Events.UnityAction open)
+            GameObject Add(string name, string title, int offset, UnityEngine.Events.UnityAction open)
             {
                 var button = Instantiate(template, parent);
                 button.name = name;
@@ -177,11 +180,13 @@ namespace OneJourney.Core
                 label.fontSize = 22;
                 button.onClick = new Button.ButtonClickedEvent();
                 button.onClick.AddListener(open);
+                return button.gameObject;
             }
         }
 
         private void OpenInventory(bool relics)
         {
+            if (relics && !RunSession.RelicManagementUnlocked) return;
             if (_inventory == null)
             {
 #if UNITY_EDITOR
@@ -659,6 +664,10 @@ namespace OneJourney.Core
 
         private void Refresh()
         {
+            foreach (var button in _relicButtons)
+                if (button != null && button.activeSelf != RunSession.RelicManagementUnlocked)
+                    button.SetActive(RunSession.RelicManagementUnlocked);
+
             // 首领解锁建筑会在生成奖励前触发 Changed。等战役离开 Combat 再构建胜利页。
             bool settlingVictory = CombatManager.Phase == CombatPhase.Victory
                 && RunSession.CurrentState == GameState.Combat;

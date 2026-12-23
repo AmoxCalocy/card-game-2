@@ -40,11 +40,35 @@ namespace OneJourney.Tests.PlayMode
             Directory.Delete(_directory, true);
         }
 
+        [UnityTest]
+        public IEnumerator OpenDeck_BeforePlainsBoss_HidesRelicsEvenWithCollectedItems()
+        {
+            RunSession.StartNewGame(24680);
+            RunSession.AddRelic("R04");
+            Assert.IsTrue(RunSession.SaveMapCheckpoint(out string issue), issue);
+            RunSession.Reset();
+            Click("Button_继续游戏");
+            yield return null;
+            Assert.IsNull(GameObject.Find("RelicsButton"));
+            var buttons = UnityEngine.Object.FindObjectsOfType<Button>(true).Where(b => b.name == "RelicsButton").ToArray();
+            Assert.GreaterOrEqual(buttons.Length, 3);
+            foreach (var button in buttons) Assert.IsFalse(button.gameObject.activeSelf, button.transform.parent.name);
+            Click("DeckButton");
+            yield return null;
+            var tab = Deck.Find("RelicTab").gameObject;
+            Assert.IsFalse(tab.activeSelf);
+            tab.GetComponent<Button>().onClick.Invoke();
+            Assert.IsTrue(Deck.gameObject.activeInHierarchy);
+            Assert.IsFalse(View.transform.Find("Panel").gameObject.activeInHierarchy);
+            Click("DeckPanel/Close");
+        }
+
 #if UNITY_EDITOR
         [UnityTest]
         public IEnumerator OpenRelics_MissingEditorReference_RestoresOverlayAndShowsSavedRelics()
         {
             RunSession.StartNewGame(24680);
+            RunSession.MarkGrasslandBossDefeated();
             RunSession.AddRelic("R04");
             RunSession.AddRelic("R06");
             Assert.IsTrue(RunSession.SaveMapCheckpoint(out string issue), issue);
@@ -66,8 +90,8 @@ namespace OneJourney.Tests.PlayMode
             yield return null;
             StringAssert.Contains("2/8", Label("Summary"));
             Assert.AreEqual("医师药箱", Label("Slots/Slot1/Name"));
-            Assert.AreEqual("狼牙坠饰", Label("Slots/Slot2/Name"));
-            Assert.AreEqual("持有的遗物均已装备", Label("Empty"));
+            Assert.AreEqual("狼牙坠饰", Label("Items/Item1/Name"));
+            Assert.AreEqual("已装备  1/1", Label("EquippedTitle"));
             Click("Panel/Close");
             Click("DeckButton");
             yield return null;
@@ -80,6 +104,7 @@ namespace OneJourney.Tests.PlayMode
         public IEnumerator OpenDeck_FullDeck_FiltersAndSortsEachColumnWithoutChangingDrawOrder()
         {
             RunSession.StartNewGame(24680);
+            RunSession.MarkGrasslandBossDefeated();
             foreach (var card in CardCatalog.All)
             {
                 if (!RunSession.CampaignDeck.Cards.Contains(card.Id)) RunSession.CampaignDeck.AddCard(card.Id);
@@ -195,7 +220,7 @@ namespace OneJourney.Tests.PlayMode
             foreach (var relic in RelicCatalog.All) RunSession.AddRelic(relic.Id);
             RunSession.SetPlayerFatigueForTest(1);
             RunSession.SetBossDefeatedForTest(true);
-            Assert.IsTrue(RunSession.TryApplyLoadout(RunSession.CampaignDeck.Active, new[] { "R02", "R04" }, out var issue), issue);
+            Assert.IsTrue(RunSession.TryApplyLoadout(RunSession.CampaignDeck.Active, new[] { "R04" }, out var issue), issue);
             RunSession.SetMaterialsForTest(8);
             RunSession.SetWealthForTest(60);
             RunSession.SetReputationForTest(10);
@@ -213,15 +238,15 @@ namespace OneJourney.Tests.PlayMode
             StringAssert.Contains("8/8", Label("Summary"));
             Assert.AreEqual("医师药箱", Label("Detail/Body/Name"));
             Assert.AreEqual("1 次", Label("Detail/Body/Remaining"));
-            Click("Slots/Slot1");
+            Click("Items/Item2");
             Assert.AreEqual("铁锅", Label("Detail/Body/Name"));
-            Assert.AreEqual("0 次", Label("Detail/Body/Remaining"));
+            Assert.AreEqual("1 次", Label("Detail/Body/Remaining"));
             CheckText();
             Click("Panel/Filter");
             Click("Panel/Filter");
             Assert.AreEqual("琥珀护符", Label("Items/Item1/Name"));
             Click("Panel/Filter");
-            Click("Slots/Slot2");
+            Click("Slots/Slot1");
             Click("Panel/Service");
             yield return null;
             var player = GameObject.Find("CampDynamic_Team_PLAYER").GetComponent<CampTeamCardView>();
@@ -261,6 +286,7 @@ namespace OneJourney.Tests.PlayMode
         public IEnumerator RelicReplacement_DragAndSelect_ProtectsLockedSlotAndCommitsOnlyOnApply()
         {
             RunSession.StartNewGame(24680);
+            RunSession.MarkGrasslandBossDefeated();
             foreach (var relic in RelicCatalog.All) RunSession.AddRelic(relic.Id);
             Assert.IsTrue(RunSession.SaveMapCheckpoint(out string issue), issue);
             RunSession.Reset();
@@ -269,32 +295,36 @@ namespace OneJourney.Tests.PlayMode
             Click("RelicsButton");
             yield return null;
             var panel = View.transform.Find("Panel");
-            Assert.AreEqual("遗物收藏  6", Label("CollectionTitle"));
-            Assert.IsFalse(panel.Find("Slots/Slot3").GetComponent<Button>().interactable);
-            Drag("Items/Item1", "Slots/Slot3", panel);
-            Assert.AreEqual("已装备  2/2", Label("EquippedTitle"));
-            Drag("Items/Item1", "Slots/Slot2", panel);
+            Assert.AreEqual("遗物收藏  7", Label("CollectionTitle"));
+            foreach (var slot in new[] { "Slots/Slot2", "Slots/Slot3" })
+            {
+                Assert.IsFalse(panel.Find(slot).GetComponent<Button>().interactable);
+                Drag("Items/Item2", slot, panel);
+                Assert.AreEqual("已装备  1/1", Label("EquippedTitle"));
+                Assert.AreEqual("旅人罗盘", Label("Slots/Slot1/Name"));
+            }
+            Drag("Items/Item2", "Slots/Slot1", panel);
             yield return null;
-            Assert.AreEqual("琥珀护符", Label("Slots/Slot2/Name"));
+            Assert.AreEqual("琥珀护符", Label("Slots/Slot1/Name"));
             Assert.AreEqual("待确认装备", Label("Detail/Body/State"));
             Click("Panel/Cancel");
-            CollectionAssert.AreEqual(new[] { "R01", "R02" }, RunSession.EquippedRelics);
+            CollectionAssert.AreEqual(new[] { "R01" }, RunSession.EquippedRelics);
 
             Click("RelicsButton");
             yield return null;
-            Click("Slots/Slot2");
+            Click("Slots/Slot1");
             Click("Detail/Replace");
-            Click("Items/Item1");
-            Assert.AreEqual("琥珀护符", Label("Slots/Slot2/Name"));
+            Click("Items/Item2");
+            Assert.AreEqual("琥珀护符", Label("Slots/Slot1/Name"));
             Click("Panel/DeckTab");
             yield return null;
             Click("DeckPanel/RelicTab");
             yield return null;
-            Assert.AreEqual("琥珀护符", Label("Slots/Slot2/Name"));
+            Assert.AreEqual("琥珀护符", Label("Slots/Slot1/Name"));
             Click("Panel/Apply");
             RunSession.Reset();
             Assert.IsTrue(RunSession.TryContinue(out issue), issue);
-            CollectionAssert.AreEqual(new[] { "R01", "R03" }, RunSession.EquippedRelics);
+            CollectionAssert.AreEqual(new[] { "R03" }, RunSession.EquippedRelics);
             Assert.AreEqual(8, RunSession.Relics.Count);
         }
 
@@ -302,6 +332,7 @@ namespace OneJourney.Tests.PlayMode
         public IEnumerator Unequip_AllRelics_PagesThroughEightAndAllowsEmptySlot()
         {
             RunSession.StartNewGame(24680);
+            RunSession.MarkGrasslandBossDefeated();
             foreach (var relic in RelicCatalog.All) RunSession.AddRelic(relic.Id);
             Assert.IsTrue(RunSession.SaveMapCheckpoint(out string issue), issue);
             RunSession.Reset();
@@ -309,8 +340,6 @@ namespace OneJourney.Tests.PlayMode
             yield return null;
             Click("RelicsButton");
             yield return null;
-            Click("Detail/Remove");
-            Click("Slots/Slot1");
             Click("Detail/Remove");
             yield return null;
             Assert.AreEqual("遗物收藏  8", Label("CollectionTitle"));
@@ -331,6 +360,7 @@ namespace OneJourney.Tests.PlayMode
         public IEnumerator OpenInventory_Event_PreservesChoice()
         {
             RunSession.StartNewGame(24680);
+            RunSession.MarkGrasslandBossDefeated();
             RunSession.AddRelic("R06");
             int index = RegionMap.ReachableNext().First(i => RegionMap.Nodes[i].Type == NodeType.Event);
             RegionMap.Nodes[index].EventPoolIds = new[] { "E02" };
@@ -352,6 +382,7 @@ namespace OneJourney.Tests.PlayMode
         public IEnumerator OpenInventory_Combat_ShowsHandCountAndRelicTrigger()
         {
             RunSession.StartNewGame(24680);
+            RunSession.MarkGrasslandBossDefeated();
             RunSession.AddRelic("R06");
             RunSession.TryMoveToNode(RegionMap.ReachableNext().First(i => RegionMap.Nodes[i].Type == NodeType.Combat));
             RunSession.Reset();
@@ -383,6 +414,7 @@ namespace OneJourney.Tests.PlayMode
         public IEnumerator ApplyLoadout_Map_CancelOrSaveBothTabs()
         {
             RunSession.StartNewGame(24680);
+            RunSession.MarkGrasslandBossDefeated();
             RunSession.CampaignDeck.AddCard("C02");
             RunSession.AddRelic("R03");
             RunSession.AddRelic("R04");
@@ -407,7 +439,8 @@ namespace OneJourney.Tests.PlayMode
             Click("DeckPanel/RelicTab");
             yield return null;
             Assert.AreEqual("琥珀护符", Label("Slots/Slot1/Name"));
-            StringAssert.Contains("解锁", Label("Slots/Slot3/Name"));
+            Assert.AreEqual("击败密林精英解锁", Label("Slots/Slot2/Name"));
+            Assert.AreEqual("暂未开放", Label("Slots/Slot3/Name"));
             Click("Detail/Remove");
             yield return null;
             Click("Items/Item2");
@@ -418,7 +451,7 @@ namespace OneJourney.Tests.PlayMode
             yield return null;
             Assert.IsNull(View);
             Assert.AreEqual(10, RunSession.CampaignDeck.Active.Count);
-            CollectionAssert.AreEqual(new[] { "R04", "R06" }, RunSession.EquippedRelics);
+            CollectionAssert.AreEqual(new[] { "R04" }, RunSession.EquippedRelics);
         }
 
         [UnityTest]

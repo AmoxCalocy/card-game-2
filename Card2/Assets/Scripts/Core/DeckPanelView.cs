@@ -246,6 +246,7 @@ namespace OneJourney.Core
             var deck = RunSession.CampaignDeck;
             Label(transform, "Summary", $"持有  {deck?.Count ?? 0}/{GameStartParameters.MaxDeckSize}");
             Label(transform, "Location", RunSession.RegionDisplayName() + (camp ? "营地" : "旅途"));
+            SetVisible("RelicTab", RunSession.RelicManagementUnlocked);
             RenderColumn(true, _activeTiles, _active, _activeSort);
             RenderColumn(false, _spareTiles, _spare, _spareSort);
             bool selected = SelectedId != null;
@@ -283,7 +284,8 @@ namespace OneJourney.Core
                 ? $"手牌 {battle.HandSize}/{GameStartParameters.MaxHandSize}    抽牌堆 {battle.DrawPileCount}    弃牌堆 {battle.DiscardPileCount}    耗尽 {battle.ExhaustedCount}"
                 : "当前仅可查看，回到地图或营地后可调整配置";
             else if (_exchanging) hint = _activeSide ? "选择一张备用牌交换，Esc 取消交换" : "选择一张出战牌交换，Esc 取消交换";
-            else if (dirty) hint = "确认将同时保存牌组和遗物，取消放弃两页修改";
+            else if (dirty) hint = RunSession.RelicManagementUnlocked
+                ? "确认将同时保存牌组和遗物，取消放弃两页修改" : "确认保存牌组，取消放弃修改";
             else if (single && !CanMove(true)) hint = $"至少保留 {GameStartParameters.MinDeckSize} 张出战牌，获得新牌后可调整";
             else if (CanMove(_activeSide)) hint = "点击中间箭头移动单张，或拖到另一栏交换";
             if (camp && !dirty && !_exchanging && RunSession.Wealth < Rules.DeletePrice)

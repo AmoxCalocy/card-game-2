@@ -8,6 +8,7 @@ namespace OneJourney.Core
         public PartnerDef Def;
         public int CurrentHp;
         public bool IsRecruited;
+        public int RecruitmentDeclines { get; internal set; }
         public bool IsAlive => CurrentHp > 0;
         public bool IsInActiveTeam; // 是否在上阵队伍中
         public int Loyalty = 60;    // 初始 60
@@ -189,13 +190,6 @@ namespace OneJourney.Core
             return team;
         }
 
-        public static void InitializeStartingTeam()
-        {
-            Clear();
-            Recruit("P01");
-            SetActiveTeam(new[] { "P01" });
-        }
-
         internal static List<PartnerSaveData> CaptureSaveData()
         {
             var result = new List<PartnerSaveData>(All.Count);
@@ -206,6 +200,7 @@ namespace OneJourney.Core
                     Id = partner.Def.Id,
                     CurrentHp = partner.CurrentHp,
                     IsRecruited = partner.IsRecruited,
+                    RecruitmentDeclines = partner.RecruitmentDeclines,
                     Loyalty = partner.Loyalty,
                     Disease = partner.Disease,
                     Fatigue = partner.Fatigue
@@ -230,19 +225,13 @@ namespace OneJourney.Core
                 var partner = Find(saved.Id);
                 partner.CurrentHp = saved.CurrentHp;
                 partner.IsRecruited = saved.IsRecruited;
+                partner.RecruitmentDeclines = saved.RecruitmentDeclines;
                 partner.Loyalty = saved.Loyalty;
                 partner.Disease = saved.Disease;
                 partner.Fatigue = saved.Fatigue;
             }
 
-            // 旧档没有位置字段，沿用原先的默认前排和旅人第二位规则。
-            if (playerPosition == 0 && activePartnerIds.Count == 0 && Find("P01").IsAlive)
-            {
-                Recruit("P01");
-                SetActiveTeam(new[] { "P01" });
-                return;
-            }
-
+            // 旧档缺少位置时沿用 SetActiveTeam 的默认站位，只恢复存档中的伙伴。
             SetActiveTeam(activePartnerIds);
             if (playerPosition > 0) PlayerPosition = playerPosition;
         }
@@ -254,6 +243,7 @@ namespace OneJourney.Core
             foreach (var p in All)
             {
                 p.IsRecruited = false;
+                p.RecruitmentDeclines = 0;
                 p.IsInActiveTeam = false;
                 p.CurrentHp = p.Def.MaxHp;
                 p.Disease = 0;

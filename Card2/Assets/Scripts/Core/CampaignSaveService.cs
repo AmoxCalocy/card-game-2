@@ -12,7 +12,7 @@ namespace OneJourney.Core
     /// </summary>
     public static class CampaignSaveService
     {
-        public const int CurrentSchemaVersion = 2;
+        public const int CurrentSchemaVersion = 4;
 
         private const string PrimaryFileName = "campaign-save.json";
         private const string BackupFileName = "campaign-save.backup.json";
@@ -255,7 +255,7 @@ namespace OneJourney.Core
                     return false;
                 }
 
-                if (envelope.SchemaVersion != 1 && envelope.SchemaVersion != CurrentSchemaVersion)
+                if (envelope.SchemaVersion < 1 || envelope.SchemaVersion > CurrentSchemaVersion)
                 {
                     issue = "不支持的存档版本 " + envelope.SchemaVersion + "（当前版本 " + CurrentSchemaVersion + "）";
                     return false;
@@ -276,12 +276,30 @@ namespace OneJourney.Core
 
                 data = JsonUtility.FromJson<CampaignSaveData>(envelope.Payload);
                 if (envelope.SchemaVersion == 1) MigrateVersionOneHealth(data);
-                if (!CampaignSaveValidator.Validate(data, out issue))
+                bool legacySlots = envelope.SchemaVersion < 3;
+                if (!CampaignSaveValidator.Validate(data, out issue, legacySlots))
                 {
                     data = null;
                     return false;
                 }
 
+                // 旧档只记录事件是否完成，已遇到但未加入的伙伴按放弃一次恢复。
+                if (envelope.SchemaVersion < 4)
+                {
+                    foreach (var partner in data.Partners)
+                    {
+                        string eventId = PartnerRoster.Find(partner.Id).Def.RecruitEventId;
+                        partner.RecruitmentDeclines = !partner.IsRecruited && data.EventFlags.Contains(eventId) ? 1 : 0;
+                    }
+                }
+
+                // 旧档先按原容量校验所有装备，再按原顺序保留可用槽位，持有列表不变。
+                if (legacySlots && data.HasLoadout)
+                {
+                    int slots = RunSession.SlotsFor(data.Flags.GrasslandBossDefeated, data.Flags.JungleEliteDefeated);
+                    var ids = data.EquippedRelicIds;
+                    if (ids.Count > slots) ids.RemoveRange(slots, ids.Count - slots);
+                }
                 return true;
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is CryptographicException)
@@ -379,7 +397,7 @@ namespace OneJourney.Core
 
     internal static class CampaignSaveValidator
     {
-        public static bool Validate(CampaignSaveData data, out string issue)
+        public static bool Validate(CampaignSaveData data, out string issue, bool legacySlots = false)
         {
             issue = null;
             if (data == null) return Fail("存档主体缺失", out issue);
@@ -400,12 +418,16 @@ namespace OneJourney.Core
             if (!ValidateIds(data.BuildingIds, "建筑", id => BuildingCatalog.Find(id) != null, out issue)) return false;
             if (!ValidateIds(data.EventFlags, "事件标记", id => EventCatalog.Find(id) != null, out issue)) return false;
             if (data.Flags == null) return Fail("战役标记缺失", out issue);
+            if (data.Flags.JungleEliteDefeated && (!data.Flags.GrasslandBossDefeated || legacySlots))
+                return Fail("密林精英解锁标记无效", out issue);
             if (data.HasLoadout)
             {
                 issue = CampaignDeck.ValidateActive(data.Deck.Cards, data.ActiveCards);
                 if (issue != null) return false;
                 if (!ValidateIds(data.EquippedRelicIds, "装备遗物", data.RelicIds.Contains, out issue)) return false;
-                if (data.EquippedRelicIds.Count > RunSession.SlotsFor(data.Flags.GrasslandBossDefeated))
+                bool defeated = data.Flags.GrasslandBossDefeated;
+                int capacity = legacySlots ? (defeated ? 3 : 2) : RunSession.SlotsFor(defeated, data.Flags.JungleEliteDefeated);
+                if (data.EquippedRelicIds.Count > capacity)
                     return Fail("遗物装备超过槽位数量", out issue);
             }
             if (!Enum.IsDefined(typeof(CampAction), data.Flags.UsedCampAction))
@@ -480,6 +502,7 @@ namespace OneJourney.Core
                 if (current == null) return Fail("未知伙伴：" + saved.Id, out issue);
                 if (saved.CurrentHp < 0 || saved.CurrentHp > current.Def.MaxHp) return Fail(saved.Id + " 生命越界", out issue);
                 if (saved.Loyalty < 0 || saved.Loyalty > 100) return Fail(saved.Id + " 忠诚度越界", out issue);
+                if (saved.RecruitmentDeclines < 0) return Fail(saved.Id + " 放弃招募次数无效", out issue);
                 if (saved.Disease < 0 || saved.Disease > CombatStatus.MaxDisease) return Fail(saved.Id + " 疾病越界", out issue);
                 if (saved.Fatigue < 0 || saved.Fatigue > CombatStatus.MaxFatigue) return Fail(saved.Id + " 疲劳越界", out issue);
                 int effectiveMax = Math.Max(1, current.Def.MaxHp - saved.Disease * CombatStatus.DiseaseMaxHpPenalty);

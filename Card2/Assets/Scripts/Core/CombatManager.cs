@@ -78,6 +78,9 @@ namespace OneJourney.Core
         /// <summary>当前遭遇类型（用于奖励生成与遗物触发）。</summary>
         public static EncounterConfig.EncounterType CurrentEncounterType { get; set; }
 
+        // 事件和危机伏击没有节点战胜进度，即使伏击按精英奖励结算。
+        private static ContentRegion _nodeRegion;
+
         public static bool SharpenReady { get; internal set; }
 
         public static int BonusFood { get; internal set; }
@@ -112,8 +115,10 @@ namespace OneJourney.Core
         public static void Init(
             IReadOnlyList<CombatUnit> playerUnits,
             IReadOnlyList<CombatUnit> enemyUnits,
-            IReadOnlyList<string> campaignDeck)
+            IReadOnlyList<string> campaignDeck,
+            ContentRegion nodeRegion = ContentRegion.None)
         {
+            _nodeRegion = nodeRegion;
             if (playerUnits == null || playerUnits.Count == 0)
             {
                 RunRecord.Log(RecordCategory.General, "[错误] 战斗初始化失败：玩家队伍为空");
@@ -469,9 +474,11 @@ namespace OneJourney.Core
                     player.Fatigue = System.Math.Max(0, player.Fatigue - FatigueRelief);
                 FatigueRelief = 0;
                 RunSession.SyncPlayerFromCombat(PlayerTeam);
-                // A2-21：首领遭遇胜利解锁城镇建筑
-                if (CurrentEncounterType == EncounterConfig.EncounterType.Boss)
+                // 领奖前开放新槽位，本场获得的遗物即可按空槽规则装备。
+                if (_nodeRegion == ContentRegion.Plains && CurrentEncounterType == EncounterConfig.EncounterType.Boss)
                     RunSession.MarkGrasslandBossDefeated();
+                else if (_nodeRegion == ContentRegion.Jungle && CurrentEncounterType == EncounterConfig.EncounterType.Elite)
+                    RunSession.MarkJungleEliteDefeated();
                 // A2-23：奖励按当前区域池生成（草原/密林）
                 RewardResolver.GenerateRewards(CurrentEncounterType, RunSession.RegionDisplayName());
                 // A2-20：资源奖励入账（来源/变化量/变化后总量入结算记录）
@@ -525,6 +532,7 @@ namespace OneJourney.Core
 
         public static void End()
         {
+            _nodeRegion = ContentRegion.None;
             Phase = CombatPhase.Ended;
             CurrentTurnPhase = TurnPhase.None;
             TurnNumber = 0;

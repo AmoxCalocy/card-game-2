@@ -81,7 +81,7 @@ namespace OneJourney.Core
             _deck.ResetDraft(_active);
             _collection.ResetDraft(_equipped);
             SwitchTab(relics);
-            AccessibilityInputController.Instance?.PushModal(gameObject, relics ? _collection.CloseButton : _deck.CloseButton,
+            AccessibilityInputController.Instance?.PushModal(gameObject, _relics ? _collection.CloseButton : _deck.CloseButton,
                 () =>
                 {
                     if (!(_relics ? _collection.CancelSelection() : _deck.CancelSelection())) Close();
@@ -110,6 +110,7 @@ namespace OneJourney.Core
             _notice = null;
             _deck.EndSelection();
             _collection.EndSelection();
+            relics = relics && RunSession.RelicManagementUnlocked;
             _collection.gameObject.SetActive(relics);
             _deck.gameObject.SetActive(!relics);
             _relics = relics;

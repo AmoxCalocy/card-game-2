@@ -64,6 +64,19 @@ namespace OneJourney.Core
         public ContentRegion Region;
         public EventCategory Category;
         public EventOptionDef[] Options;
+
+        public string RecruitPartnerId
+        {
+            get
+            {
+                foreach (var option in Options)
+                {
+                    if (!string.IsNullOrEmpty(option.RecruitPartnerId)) return option.RecruitPartnerId;
+                    if (!string.IsNullOrEmpty(option.VictoryBonusPartnerId)) return option.VictoryBonusPartnerId;
+                }
+                return null;
+            }
+        }
     }
 
     /// <summary>

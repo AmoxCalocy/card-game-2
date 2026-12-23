@@ -254,6 +254,9 @@ namespace OneJourney.Tests.EditMode
         public void E04_Heal_Pays5Wealth2Food_RecruitsP01()
         {
             Enter("E04");
+            Assert.IsFalse(Partner("P01").IsRecruited);
+            RunSession.SetWealthForTest(5);
+            RunSession.SetFoodForTest(2);
             int wealthBefore = RunSession.Wealth;
             int foodBefore = RunSession.Food;
             Choose(0);
@@ -261,7 +264,25 @@ namespace OneJourney.Tests.EditMode
             Assert.AreEqual(wealthBefore - 5, RunSession.Wealth);
             Assert.AreEqual(foodBefore - 2, RunSession.Food);
             Assert.IsTrue(Partner("P01").IsRecruited);
+            Assert.IsFalse(Partner("P01").IsInActiveTeam);
+            Assert.AreEqual("P01", RunSession.NewPartnerId);
+            Assert.AreEqual(60, Partner("P01").Loyalty);
             Assert.AreEqual(4, RunSession.Reputation);
+        }
+
+        [TestCase(4, 2)]
+        [TestCase(5, 1)]
+        public void E04_InsufficientResources_DoesNotChargeOrRecruit(int wealth, int food)
+        {
+            Enter("E04");
+            RunSession.SetWealthForTest(wealth);
+            RunSession.SetFoodForTest(food);
+            Assert.IsNotNull(RunSession.EventOptionBlockReason(RunSession.CurrentEvent.Options[0]));
+            Choose(0);
+            Assert.AreEqual(wealth, RunSession.Wealth);
+            Assert.AreEqual(food, RunSession.Food);
+            Assert.IsFalse(Partner("P01").IsRecruited);
+            Assert.IsNull(RunSession.NewPartnerId);
         }
 
         [Test]
@@ -274,6 +295,7 @@ namespace OneJourney.Tests.EditMode
 
             Assert.AreEqual(matBefore + 2, RunSession.Materials);
             Assert.AreEqual(2, RunSession.Reputation, "声望 5-3");
+            Assert.IsFalse(Partner("P01").IsRecruited);
         }
 
         [Test]
@@ -734,6 +756,7 @@ namespace OneJourney.Tests.EditMode
 
             Assert.IsTrue(Partner("P08").IsRecruited, "胜利后招募 P08");
             Assert.AreEqual("P08", RunSession.NewPartnerId);
+            Assert.AreEqual(0, Partner("P08").RecruitmentDeclines);
             Assert.IsFalse(Partner("P08").IsInActiveTeam);
             Assert.AreEqual(4, RunSession.Reputation);
         }
@@ -797,6 +820,7 @@ namespace OneJourney.Tests.EditMode
         {
             Enter("E20");
             Choose(1);
+            Assert.AreEqual(0, Partner("P06").RecruitmentDeclines);
 
             Assert.IsTrue(CombatManager.IsActive);
             Assert.AreEqual(2, CombatManager.EnemyTeam.Count, "应遭遇 EN06+EN09");
@@ -804,6 +828,9 @@ namespace OneJourney.Tests.EditMode
             CombatManager.CheckEndCondition();
 
             Assert.IsTrue(RunSession.CampaignDeck.Cards.Contains("C27"), "胜利后获得 C27");
+            Assert.AreEqual(1, Partner("P06").RecruitmentDeclines);
+            RunSession.ApplyPendingEventCombatRewards();
+            Assert.AreEqual(1, Partner("P06").RecruitmentDeclines);
         }
 
         // ---- 通用规则 ----

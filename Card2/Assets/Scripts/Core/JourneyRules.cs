@@ -14,7 +14,10 @@ namespace OneJourney.Core
         public int ReserveLimit;
         public int CopyLimit;
         public int InitialSlots;
-        public int UnlockedSlots;
+        public int PlainsBossSlots;
+        public int JungleEliteSlots;
+        public int EventWeight;
+        public int DeclinedRecruitmentWeightPercent;
         public int DuplicateWealth;
         public int DeletePrice;
         public int UpgradePrice;

@@ -23,6 +23,7 @@ namespace OneJourney.Core
 
         [SerializeField] private RelicArt[] _art;
         private const int PageSize = 6;
+        private const int DisplaySlotCount = 3;
         private static readonly string[] Filters = { "未装备", "探索", "战斗" };
         private readonly RelicTile[] _items = new RelicTile[PageSize];
         private RelicTile[] _slots;
@@ -50,7 +51,7 @@ namespace OneJourney.Core
             At("Prev").onClick.AddListener(() => Browse(_filter, _page - 1));
             At("Next").onClick.AddListener(() => Browse(_filter, _page + 1));
 
-            _slots = new RelicTile[JourneyRules.Current.UnlockedSlots];
+            _slots = new RelicTile[DisplaySlotCount];
             for (int i = 0; i < _slots.Length; i++)
                 _slots[i] = Create("Slots", "Slot", i, i * 285, 0, i);
             for (int i = 0; i < PageSize; i++)
@@ -232,7 +233,8 @@ namespace OneJourney.Core
             root.Find("Base").gameObject.SetActive(!locked && !pedestal.enabled);
             pedestal.color = selected ? Color.white : new Color32(221, 221, 221, 255);
             ImageAt(root, "Icon").enabled = id != null && !pedestal.enabled;
-            Label(root, "Name", locked ? "击败草原首领解锁" : id == null ? "空槽" : RelicCatalog.Find(id).DisplayName);
+            string lockText = index == 1 ? "击败密林精英解锁" : "暂未开放";
+            Label(root, "Name", locked ? lockText : id == null ? "空槽" : RelicCatalog.Find(id).DisplayName);
             root.Find("Name").GetComponent<TMP_Text>().color = selected
                 ? new Color32(255, 218, 122, 255) : new Color32(255, 241, 208, 255);
         }

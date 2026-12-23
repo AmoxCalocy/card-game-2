@@ -42,7 +42,7 @@ namespace OneJourney.Tests.EditMode
         [Test]
         public void TryApplyFormation_InvalidTeam_LeavesOrderAndCheckpointUntouched()
         {
-            var initial = new[] { "P01", "PLAYER" };
+            var initial = new[] { "PLAYER" };
             CollectionAssert.AreEqual(initial, PartnerRoster.FormationIds());
             string json = File.ReadAllText(CampaignSaveService.PrimaryPath);
             PartnerRoster.Recruit("P02");
@@ -51,7 +51,8 @@ namespace OneJourney.Tests.EditMode
             PartnerRoster.Find("P04").CurrentHp = 0;
             foreach (var invalid in new[]
             {
-                new[] { "P01" }, new[] { "PLAYER", "PLAYER" }, new[] { "PLAYER", "P01", "P01" },
+                new[] { "P02" }, new[] { "PLAYER", "PLAYER" }, new[] { "PLAYER", "P02", "P02" },
+                new[] { "P01", "PLAYER" },
                 new[] { "PLAYER", "P04" }, new[] { "PLAYER", "P05" }, new[] { "PLAYER", "invalid" },
                 new[] { "PLAYER", "P01", "P02", "P03", "P04" }
             })
@@ -73,8 +74,27 @@ namespace OneJourney.Tests.EditMode
         [Test]
         public void TryContinue_MissingPlayerPosition_DefaultsToSecondAndKeepsPartnerOrder()
         {
+            PartnerRoster.Recruit("P01");
             PartnerRoster.Recruit("P02");
             Assert.IsTrue(RunSession.TryApplyFormation(new[] { "PLAYER", "P02", "P01" }, out string issue), issue);
+            RemovePlayerPositionFromSave();
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            CollectionAssert.AreEqual(new[] { "P02", "PLAYER", "P01" }, PartnerRoster.FormationIds());
+        }
+
+        [Test]
+        public void TryContinue_MissingPositionAndEmptyTeam_DoesNotRecruitAdrian()
+        {
+            RemovePlayerPositionFromSave();
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out string issue), issue);
+            CollectionAssert.AreEqual(new[] { "PLAYER" }, PartnerRoster.FormationIds());
+            Assert.IsFalse(PartnerRoster.Find("P01").IsRecruited);
+        }
+
+        private static void RemovePlayerPositionFromSave()
+        {
             var path = CampaignSaveService.PrimaryPath;
             var envelope = UnityEngine.JsonUtility.FromJson<LegacyEnvelope>(File.ReadAllText(path));
             StringAssert.Contains("\"PlayerPosition\":1,", envelope.Payload);
@@ -85,14 +105,28 @@ namespace OneJourney.Tests.EditMode
                 envelope.IntegrityHash = BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
             }
             File.WriteAllText(path, UnityEngine.JsonUtility.ToJson(envelope));
+        }
+
+        [Test]
+        public void StartNewGame_FirstCheckpoint_StartsAloneWithoutReserve()
+        {
+            CollectionAssert.AreEqual(new[] { "PLAYER" }, PartnerRoster.FormationIds());
+            Assert.IsFalse(PartnerRoster.All.Exists(p => p.IsRecruited));
             RunSession.Reset();
-            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
-            CollectionAssert.AreEqual(new[] { "P02", "PLAYER", "P01" }, PartnerRoster.FormationIds());
+            Assert.IsTrue(RunSession.TryContinue(out string issue), issue);
+            Assert.IsFalse(PartnerRoster.All.Exists(p => p.IsRecruited));
+            int index = FindReachable(NodeType.Combat);
+            RunSession.TryMoveToNode(index);
+            Assert.IsTrue(RunSession.StartNodeCombat(RegionMap.Nodes[index]));
+            Assert.AreEqual(1, CombatManager.PlayerTeam.Count);
+            Assert.IsTrue(CombatManager.PlayerTeam[0].IsPlayerCharacter);
         }
 
         [Test]
         public void TryApplyFormation_Solo_SurvivesContinueAndCombat()
         {
+            PartnerRoster.Recruit("P01");
+            Assert.IsNull(PartnerRoster.SetActiveTeam(new[] { "P01" }));
             Assert.IsTrue(RunSession.TryApplyFormation(new[] { "PLAYER" }, out string issue), issue);
             RunSession.Reset();
             Assert.IsTrue(RunSession.TryContinue(out issue), issue);
@@ -109,6 +143,7 @@ namespace OneJourney.Tests.EditMode
         [Test]
         public void TryApplyFormation_Camp_PreservesActionAndCombatOrderAfterLoad()
         {
+            PartnerRoster.Recruit("P01");
             PartnerRoster.Recruit("P02");
             PartnerRoster.Recruit("P03");
             RunSession.TryMoveToNode(FindReachable(NodeType.Camp));
@@ -135,6 +170,7 @@ namespace OneJourney.Tests.EditMode
         [Test]
         public void ChooseEventOption_RepeatRecruit_AwardsLoyaltyWithoutNewPartnerPrompt()
         {
+            PartnerRoster.Recruit("P01");
             RunSession.TryMoveToNode(FindReachable(NodeType.Event));
             Assert.IsTrue(RunSession.StartEvent("E04"));
             Assert.IsFalse(RunSession.TryApplyFormation(new[] { "PLAYER" }, out _));
@@ -198,6 +234,139 @@ namespace OneJourney.Tests.EditMode
             Assert.IsTrue(RunSession.GrasslandBossDefeated);
             Assert.AreEqual(expectedNextRandom, RunSession.Random.Next(1000000), "读档后随机序列继续而非重置");
             Assert.GreaterOrEqual(RunRecord.Count, 2, "保留原本局记录并追加继续游戏记录");
+        }
+
+        [TestCase(0, 10, false)]
+        [TestCase(0, 2, false)]
+        [TestCase(1, 10, false)]
+        [TestCase(1, 2, true)]
+        public void StartEventFromNode_RecruitmentChoice_PreservesWeightedDrawAfterContinue(
+            int option, int poolSize, bool expectRepeat)
+        {
+            RunSession.Reset();
+            RunSession.StartNewGame(524071367);
+            RunSession.MarkGrasslandBossDefeated();
+            // 复现连续两个密林事件都抽到 E11 的路线，跳过草原地图生成后至进入密林前的随机数。
+            for (int i = 0; i < 109; i++) RunSession.Random.Next();
+            Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, RunSession.Random));
+
+            int first = FindReachable(NodeType.Event);
+            RunSession.TryMoveToNode(first);
+            Assert.IsTrue(RunSession.StartEventFromNode(RegionMap.Nodes[first]));
+            Assert.AreEqual("E11", RunSession.CurrentEvent.Id);
+            RunSession.ChooseEventOption(option);
+            CollectionAssert.Contains(RunSession.EventFlags, "E11");
+
+            // 第二次抽取落在 6.23%。十个等权事件会再次命中 E11，降权后只有缩小池子才命中。
+            int second = FindReachable(NodeType.Event);
+            var node = RegionMap.Nodes[second];
+            if (poolSize == 2) node.EventPoolIds = new[] { "E11", "E13" };
+            RunSession.TryMoveToNode(second);
+            Assert.IsTrue(RunSession.StartEventFromNode(node));
+            string secondId = RunSession.CurrentEvent.Id;
+            Assert.AreEqual(expectRepeat, secondId == "E11");
+
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out string message), message);
+            Assert.AreEqual(secondId, RunSession.CurrentEvent.Id);
+            if (expectRepeat)
+            {
+                Assert.IsFalse(PartnerRoster.Find("P02").IsRecruited);
+                RunSession.ChooseEventOption(0);
+                Assert.IsTrue(PartnerRoster.Find("P02").IsRecruited);
+            }
+        }
+
+        [TestCase(50, "E01", "E04")]
+        [TestCase(50, "E04", "E01")]
+        [TestCase(18, "E04", "E04")]
+        public void StartEventFromNode_RepeatedDeclines_CompoundAfterContinue(
+            int seed, string firstEvent, string expectedThirdEvent)
+        {
+            RunSession.Reset();
+            RunSession.StartNewGame(seed);
+            foreach (string eventId in new[] { firstEvent, "E04" })
+            {
+                int index = FindReachable(NodeType.Event);
+                var node = RegionMap.Nodes[index];
+                node.EventPoolIds = new[] { eventId };
+                RunSession.TryMoveToNode(index);
+                Assert.IsTrue(RunSession.StartEventFromNode(node));
+                RunSession.ChooseEventOption(1);
+                Assert.AreEqual(GameState.Map, RunSession.CurrentState);
+            }
+
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out string message), message);
+            Assert.IsFalse(PartnerRoster.Find("P01").IsRecruited);
+            // 二选一时，放弃一次和两次的命中率分别为 1/3 和 1/5。种子 50 抽到 24.2%，18 抽到 19.5%。
+            int third = FindReachable(NodeType.Event);
+            var thirdNode = RegionMap.Nodes[third];
+            thirdNode.EventPoolIds = new[] { "E04", "E01" };
+            RunSession.TryMoveToNode(third);
+            Assert.IsTrue(RunSession.StartEventFromNode(thirdNode));
+            Assert.AreEqual(expectedThirdEvent, RunSession.CurrentEvent.Id);
+        }
+
+        [Test]
+        public void TryContinue_VersionThreeRecruitmentFlags_OnlyUnrecruitedPartnerGetsOneDecline()
+        {
+            string path = CampaignSaveService.PrimaryPath;
+            var envelope = UnityEngine.JsonUtility.FromJson<LegacyEnvelope>(File.ReadAllText(path));
+            var data = UnityEngine.JsonUtility.FromJson<CampaignSaveData>(envelope.Payload);
+            data.EventFlags.AddRange(new[] { "E01", "E02", "E04" });
+            data.Partners.Find(p => p.Id == "P03").IsRecruited = true;
+            envelope.SchemaVersion = 3;
+            WriteLoadoutSave(path, envelope, data);
+
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out string issue), issue);
+            Assert.AreEqual(1, PartnerRoster.Find("P01").RecruitmentDeclines);
+            Assert.AreEqual(0, PartnerRoster.Find("P03").RecruitmentDeclines);
+            Assert.AreEqual(0, PartnerRoster.Find("P02").RecruitmentDeclines);
+            RunSession.Reset();
+            RunSession.StartNewGame(24680);
+            Assert.AreEqual(0, PartnerRoster.Find("P01").RecruitmentDeclines);
+        }
+
+        [Test]
+        public void TryContinue_NegativeRecruitmentDeclines_RejectsSave()
+        {
+            string path = CampaignSaveService.PrimaryPath;
+            var envelope = UnityEngine.JsonUtility.FromJson<LegacyEnvelope>(File.ReadAllText(path));
+            var data = UnityEngine.JsonUtility.FromJson<CampaignSaveData>(envelope.Payload);
+            data.Partners[0].RecruitmentDeclines = -1;
+            WriteLoadoutSave(path, envelope, data);
+            RunSession.Reset();
+            Assert.IsFalse(RunSession.TryContinue(out _));
+        }
+
+        [Test]
+        public void StartEventFromNode_CompletedOrdinaryEvent_CanStillRepeat()
+        {
+            int index = FindReachable(NodeType.Event);
+            var node = RegionMap.Nodes[index];
+            node.EventPoolIds = new[] { "E01" };
+            RunSession.EventFlags.Add("E01");
+            RunSession.TryMoveToNode(index);
+
+            Assert.IsTrue(RunSession.StartEventFromNode(node));
+            Assert.AreEqual("E01", RunSession.CurrentEvent.Id);
+        }
+
+        [Test]
+        public void StartEventFromNode_OnlyRecruitedPartnerInPool_FallsBackWithinRegion()
+        {
+            int index = FindReachable(NodeType.Event);
+            var node = RegionMap.Nodes[index];
+            node.EventPoolIds = new[] { "E04" };
+            Assert.IsTrue(PartnerRoster.Recruit("P01"));
+            RunSession.EventFlags.Add("E04");
+            RunSession.TryMoveToNode(index);
+
+            Assert.IsTrue(RunSession.StartEventFromNode(node));
+            Assert.AreNotEqual("E04", RunSession.CurrentEvent.Id);
+            Assert.AreEqual(ContentRegion.Plains, RunSession.CurrentEvent.Region);
         }
 
         [Test]
@@ -293,6 +462,8 @@ namespace OneJourney.Tests.EditMode
         [Test]
         public void Victory_FallenFrontliner_SavesTravellerAndDoesNotRevivePartner()
         {
+            PartnerRoster.Recruit("P01");
+            Assert.IsNull(PartnerRoster.SetActiveTeam(new[] { "P01" }));
             int index = FindReachable(NodeType.Combat);
             RunSession.TryMoveToNode(index);
             Assert.IsTrue(RunSession.StartNodeCombat(RegionMap.Nodes[index]));
@@ -344,6 +515,7 @@ namespace OneJourney.Tests.EditMode
             GameFlow.TryTransition(GameState.Camp, "进入营地");
             RunSession.EnterCampNode();
             RunSession.UseCampAction(CampAction.Equip);
+            RunSession.MarkGrasslandBossDefeated();
             RunSession.AddRelicForTest("R03");
             GameFlow.TryTransition(GameState.Map, "离开营地");
             RunSession.TryMoveToNode(RegionMap.ReachableNext()[0]);
@@ -476,6 +648,7 @@ namespace OneJourney.Tests.EditMode
             var player = CombatUnit.CreatePlayer(GameStartParameters.PlayerMaxHp, 6);
             player.TakeTrueDamage(10);
             RunSession.SyncPlayerFromCombat(new[] { player });
+            PartnerRoster.Recruit("P01");
             var partner = PartnerRoster.Find("P01");
             partner.Disease = 1;
             partner.CurrentHp = 19;
@@ -484,7 +657,7 @@ namespace OneJourney.Tests.EditMode
             // 两版载荷字段一致，模拟旧档旅人 35/45、阿德里安 19/38。
             string path = CampaignSaveService.PrimaryPath;
             string json = File.ReadAllText(path);
-            File.WriteAllText(path, json.Replace("\"SchemaVersion\": 2", "\"SchemaVersion\": 1"));
+            File.WriteAllText(path, json.Replace("\"SchemaVersion\": " + CampaignSaveService.CurrentSchemaVersion, "\"SchemaVersion\": 1"));
             RunSession.Reset();
             Assert.IsTrue(RunSession.TryContinue(out message), message);
             Assert.AreEqual(28, RunSession.PlayerHp);
@@ -530,8 +703,116 @@ namespace OneJourney.Tests.EditMode
         }
 
         [Test]
-        public void TryContinue_LegacyCollection_PreservesCopiesAndAutoEquipsFirstTwo()
+        public void AddRelic_BeforePlainsBoss_CollectsWithoutEquippingOrApplyingEffects()
         {
+            Assert.AreEqual(0, RunSession.RelicSlots);
+            RunSession.AddRelic("R03");
+            Assert.IsTrue(RunSession.HasRelic("R03"));
+            Assert.IsEmpty(RunSession.EquippedRelics);
+            Assert.IsFalse(RunSession.TryApplyLoadout(RunSession.CampaignDeck.Active, new[] { "R03" }, out _));
+            Assert.IsTrue(RunSession.SaveMapCheckpoint(out string issue), issue);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.IsTrue(RunSession.HasRelic("R03"));
+            Assert.IsFalse(RunSession.IsEquipped("R03"));
+            int index = FindReachable(NodeType.Combat);
+            RunSession.TryMoveToNode(index);
+            Assert.IsTrue(RunSession.StartNodeCombat(RegionMap.Nodes[index]));
+            Assert.AreEqual(0, CombatManager.PlayerTeam[0].Armor);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TryContinue_JungleEliteNode_OnlyEliteVictoryUnlocksSecondSlot(bool ambush)
+        {
+            RunSession.MarkGrasslandBossDefeated();
+            RunSession.AddRelic("R03");
+            Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(24680)));
+            int first = RegionMap.ReachableNext().Find(i =>
+                RegionMap.Nodes[i].NextIndexes.Exists(next => RegionMap.Nodes[next].Type == NodeType.Elite));
+            RunSession.TryMoveToNode(first);
+            if (ambush) RunSession.SetRiskForTest(GameStartParameters.RiskThreshold - 1);
+            RunSession.TryMoveToNode(FindReachable(NodeType.Elite));
+
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out string issue), issue);
+            Assert.AreEqual(EncounterConfig.EncounterType.Elite, CombatManager.CurrentEncounterType);
+            Assert.AreEqual(ambush ? 2 : 1, CombatManager.EnemyTeam.Count);
+            Assert.AreEqual(1, RunSession.RelicSlots);
+            foreach (var enemy in CombatManager.EnemyTeam) enemy.TakeTrueDamage(enemy.CurrentHp);
+            CombatManager.CheckEndCondition();
+            Assert.AreEqual(GameState.Reward, RunSession.CurrentState);
+            int expected = ambush ? 1 : 2;
+            Assert.AreEqual(expected, RunSession.RelicSlots);
+            RunSession.AddRelic("R06");
+            RunSession.AddRelic("R04");
+            Assert.AreEqual(expected, RunSession.EquippedRelics.Count);
+            RewardResolver.SkipReward();
+            Assert.IsTrue(RunSession.CompleteRewardAndReturnToMap(out issue), issue);
+
+            RunSession.Reset();
+            RunSession.SetBossDefeatedForTest(false);
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.AreEqual(expected, RunSession.RelicSlots);
+            Assert.AreEqual(expected, RunSession.EquippedRelics.Count);
+            var active = RunSession.CampaignDeck.Active;
+            Assert.IsFalse(RunSession.TryApplyLoadout(active, new[] { "R03", "R06", "R04" }, out _));
+            Assert.IsTrue(RunSession.TryApplyLoadout(active, Array.Empty<string>(), out issue), issue);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.AreEqual(expected, RunSession.RelicSlots);
+            Assert.IsEmpty(RunSession.EquippedRelics);
+            RunSession.Reset();
+            RunSession.StartNewGame(12345);
+            Assert.AreEqual(0, RunSession.RelicSlots);
+            RunSession.MarkGrasslandBossDefeated();
+            Assert.AreEqual(1, RunSession.RelicSlots);
+        }
+
+        [Test]
+        public void ChooseEventOption_JungleBanditVictory_DoesNotUnlockSecondSlot()
+        {
+            RunSession.MarkGrasslandBossDefeated();
+            Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(24680)));
+            RunSession.TryMoveToNode(FindReachable(NodeType.Event));
+            Assert.IsTrue(RunSession.StartEvent("E13"));
+            RunSession.ChooseEventOption(2);
+            Assert.AreEqual("EN08", CombatManager.EnemyTeam[0].Id);
+            CombatManager.EnemyTeam[0].TakeTrueDamage(100);
+            CombatManager.CheckEndCondition();
+            Assert.AreEqual(GameState.Reward, RunSession.CurrentState);
+            Assert.AreEqual(1, RunSession.RelicSlots);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TryContinue_VersionTwoEquipment_PreservesCollectionAndRespectsNewCapacity(bool defeated)
+        {
+            RunSession.SetBossDefeatedForTest(defeated);
+            foreach (var id in new[] { "R03", "R04", "R06" }) RunSession.AddRelic(id);
+            Assert.IsTrue(RunSession.SaveMapCheckpoint(out string issue), issue);
+            string path = CampaignSaveService.PrimaryPath;
+            var envelope = UnityEngine.JsonUtility.FromJson<LegacyEnvelope>(File.ReadAllText(path));
+            var data = UnityEngine.JsonUtility.FromJson<CampaignSaveData>(envelope.Payload);
+            data.EquippedRelicIds = new List<string> { "R06", "R03" };
+            if (defeated) data.EquippedRelicIds.Add("R04");
+            envelope.SchemaVersion = 2;
+            WriteLoadoutSave(path, envelope, data);
+
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            CollectionAssert.AreEqual(data.RelicIds, RunSession.Relics);
+            CollectionAssert.AreEqual(defeated ? new[] { "R06" } : Array.Empty<string>(), RunSession.EquippedRelics);
+            Assert.AreEqual(defeated, RunSession.RelicManagementUnlocked);
+            Assert.IsTrue(RunSession.SaveMapCheckpoint(out issue), issue);
+            Assert.AreEqual(CampaignSaveService.CurrentSchemaVersion,
+                UnityEngine.JsonUtility.FromJson<LegacyEnvelope>(File.ReadAllText(path)).SchemaVersion);
+        }
+
+        [Test]
+        public void TryContinue_LegacyCollection_PreservesCopiesAndAutoEquipsFirstUnlockedSlot()
+        {
+            RunSession.MarkGrasslandBossDefeated();
             foreach (var id in new[] { "R03", "R04", "R06" }) RunSession.AddRelic(id);
             foreach (var card in CardCatalog.All) RunSession.CampaignDeck.AddCard(card.Id);
             Assert.IsTrue(RunSession.SaveMapCheckpoint(out string issue), issue);
@@ -542,6 +823,17 @@ namespace OneJourney.Tests.EditMode
             data.ActiveCards = null;
             data.EquippedRelicIds = null;
             data.Deck.Cards[29] = "C01";
+            envelope.SchemaVersion = 2;
+            WriteLoadoutSave(path, envelope, data);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            CollectionAssert.AreEqual(data.Deck.Cards, RunSession.CampaignDeck.Cards);
+            Assert.AreEqual(15, RunSession.CampaignDeck.ReserveCount);
+            CollectionAssert.AreEqual(new[] { "R03" }, RunSession.EquippedRelics);
+        }
+
+        private static void WriteLoadoutSave(string path, LegacyEnvelope envelope, CampaignSaveData data)
+        {
             envelope.Payload = UnityEngine.JsonUtility.ToJson(data);
             using (var sha = System.Security.Cryptography.SHA256.Create())
             {
@@ -549,11 +841,6 @@ namespace OneJourney.Tests.EditMode
                 envelope.IntegrityHash = BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
             }
             File.WriteAllText(path, UnityEngine.JsonUtility.ToJson(envelope));
-            RunSession.Reset();
-            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
-            CollectionAssert.AreEqual(data.Deck.Cards, RunSession.CampaignDeck.Cards);
-            Assert.AreEqual(15, RunSession.CampaignDeck.ReserveCount);
-            CollectionAssert.AreEqual(new[] { "R03", "R04" }, RunSession.EquippedRelics);
         }
 
         [Test]
@@ -561,6 +848,7 @@ namespace OneJourney.Tests.EditMode
         {
             var deck = RunSession.CampaignDeck;
             deck.AddCard("C02");
+            RunSession.MarkGrasslandBossDefeated();
             RunSession.AddRelic("R03");
             RunSession.AddRelic("R06");
             RunSession.AddRelic("R07");
@@ -601,13 +889,15 @@ namespace OneJourney.Tests.EditMode
                 Assert.IsFalse(RunSession.TryApplyLoadout(deck.Active, invalid, out _));
             Assert.AreEqual(saved, File.ReadAllText(CampaignSaveService.PrimaryPath));
             RunSession.MarkGrasslandBossDefeated();
-            Assert.IsTrue(RunSession.TryApplyLoadout(deck.Active, RunSession.Relics, out var message), message);
-            Assert.AreEqual(3, RunSession.EquippedRelics.Count);
+            Assert.IsFalse(RunSession.TryApplyLoadout(deck.Active, new[] { "R03", "R04" }, out _));
+            Assert.IsFalse(RunSession.TryApplyLoadout(deck.Active, new[] { "R02" }, out _));
+            Assert.IsTrue(RunSession.TryApplyLoadout(deck.Active, new[] { "R04" }, out var message), message);
+            Assert.AreEqual(1, RunSession.EquippedRelics.Count);
             Assert.IsTrue(RunSession.TryApplyLoadout(deck.Active, new string[0], out message), message);
             RunSession.Reset();
             Assert.IsTrue(RunSession.TryContinue(out message), message);
             Assert.AreEqual(0, RunSession.EquippedRelics.Count);
-            Assert.AreEqual(3, RunSession.RelicSlots);
+            Assert.AreEqual(1, RunSession.RelicSlots);
         }
 
         [Test]
@@ -658,6 +948,7 @@ namespace OneJourney.Tests.EditMode
         [Test]
         public void EquipRelic_RemoveAndReequip_DoesNotRefreshRegionalCharge()
         {
+            RunSession.MarkGrasslandBossDefeated();
             RunSession.AddRelic("R04");
             RunSession.AddRelic("R04");
             Assert.AreEqual(40, RunSession.Wealth);

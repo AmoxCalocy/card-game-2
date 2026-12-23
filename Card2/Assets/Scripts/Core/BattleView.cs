@@ -370,7 +370,9 @@ namespace OneJourney.Core
                     ? "加入备用  ·  当前 " : "加入出战  ·  当前 ") + deckCount + "/" + GameStartParameters.MaxDeckSize;
             }
             if (_rewardRelicTitleText != null) _rewardRelicTitleText.text = "选择 1 件遗物";
-            if (_rewardRelicHintText != null) _rewardRelicHintText.text = "有空槽自动装备，否则收入收藏";
+            if (_rewardRelicHintText != null)
+                _rewardRelicHintText.text = RunSession.RelicManagementUnlocked
+                    ? "有空槽自动装备，否则收入收藏" : "先收入收藏，击败草原首领后可装备";
 
             var cardRect = _rewardCardSection != null ? _rewardCardSection.GetComponent<RectTransform>() : null;
             var relicRect = _rewardRelicSection != null ? _rewardRelicSection.GetComponent<RectTransform>() : null;

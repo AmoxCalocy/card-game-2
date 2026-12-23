@@ -85,6 +85,70 @@ namespace OneJourney.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator Continue_PlainsEliteReward_CollectsRelicWithoutUnlockingManagement()
+        {
+            RunSession.StartNewGame(24680);
+            yield return WinEliteFromCheckpoint();
+            Assert.IsNull(GameObject.Find("HeaderPanel/RelicsButton"));
+            var hint = GameObject.Find("RelicSection/Hint").GetComponent<TMP_Text>();
+            StringAssert.Contains("击败草原首领", hint.text);
+            Assert.IsFalse(hint.isTextOverflowing);
+            Options("RewardRelic_")[0].onClick.Invoke();
+            yield return null;
+            Assert.AreEqual(1, RunSession.Relics.Count);
+            Assert.IsEmpty(RunSession.EquippedRelics);
+            Assert.IsFalse(RunSession.RelicManagementUnlocked);
+        }
+
+        [UnityTest]
+        public IEnumerator Continue_JungleEliteVictory_EquipsRewardInSecondSlotAndKeepsThirdLocked()
+        {
+            RunSession.StartNewGame(24680);
+            RunSession.MarkGrasslandBossDefeated();
+            RunSession.AddRelic("R03");
+            Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(24680)));
+            yield return WinEliteFromCheckpoint();
+            Assert.AreEqual(2, RunSession.RelicSlots);
+            Options("RewardRelic_")[0].onClick.Invoke();
+            yield return null;
+            yield return null;
+            FormationTests.Click("HeaderPanel/RelicsButton");
+            yield return null;
+            Assert.AreEqual(2, RunSession.EquippedRelics.Count);
+            Assert.AreEqual("R03", RunSession.EquippedRelics[0]);
+            StringAssert.Contains("2/2", GameObject.Find("Panel/EquippedTitle").GetComponent<TMP_Text>().text);
+            string name = RelicCatalog.Find(RunSession.EquippedRelics[1]).DisplayName;
+            Assert.AreEqual(name, GameObject.Find("Slots/Slot2/Name").GetComponent<TMP_Text>().text);
+            var slots = GameObject.Find("Panel/Slots").transform;
+            Assert.IsFalse(slots.Find("Slot2/Lock").gameObject.activeInHierarchy);
+            Assert.IsTrue(slots.Find("Slot2").GetComponent<Button>().interactable);
+            Assert.IsTrue(slots.Find("Slot3/Lock").gameObject.activeInHierarchy);
+            Assert.IsFalse(slots.Find("Slot3").GetComponent<Button>().interactable);
+            FormationTests.Click("Panel/Close");
+        }
+
+        private static IEnumerator WinEliteFromCheckpoint()
+        {
+            int first = RegionMap.ReachableNext().First(i =>
+                RegionMap.Nodes[i].NextIndexes.Any(next => RegionMap.Nodes[next].Type == NodeType.Elite));
+            RunSession.TryMoveToNode(first);
+            RunSession.TryMoveToNode(RegionMap.ReachableNext().First(i => RegionMap.Nodes[i].Type == NodeType.Elite));
+            RunSession.Reset();
+            Click("Button_继续游戏");
+            yield return null;
+            var elite = CombatManager.EnemyTeam[0];
+            elite.TakeDamage(elite.CurrentHp - 1);
+            CombatManager.Deck.Hand[0] = "C01";
+            UnityEngine.Object.FindObjectOfType<BattleView>().Refresh();
+            yield return null;
+            Click("HC_C01");
+            yield return null;
+            Click("Unit_" + elite.DisplayName);
+            yield return null;
+            Assert.AreEqual(GameState.Reward, RunSession.CurrentState);
+        }
+
+        [UnityTest]
         public IEnumerator Continue_FirstPlainsBossVictory_ShowsRewardsThenJungleMap()
         {
             // 固定种子建立首领入口检查点，走继续游戏和真实出牌回调。
@@ -96,6 +160,12 @@ namespace OneJourney.Tests.PlayMode
             Click("Button_继续游戏");
             yield return null;
             Assert.AreEqual("EN05", CombatManager.EnemyTeam[0].Id);
+            Assert.IsNull(GameObject.Find("TopBar/RelicsButton"));
+            Assert.AreEqual(0, RunSession.RelicSlots);
+            FormationTests.Click("TopBar/DeckButton");
+            yield return null;
+            Assert.IsNull(GameObject.Find("DeckPanel/RelicTab"));
+            FormationTests.Click("DeckPanel/Close");
             var boss = CombatManager.EnemyTeam[0];
             boss.TakeDamage(boss.CurrentHp - 1);
             CombatManager.Deck.Hand[0] = "C01";
@@ -106,6 +176,8 @@ namespace OneJourney.Tests.PlayMode
             Click("Unit_" + boss.DisplayName);
             yield return null;
             Assert.AreEqual(GameState.Reward, RunSession.CurrentState);
+            Assert.AreEqual(1, RunSession.RelicSlots);
+            Assert.IsNotNull(GameObject.Find("HeaderPanel/RelicsButton"));
             FormationTests.Click("HeaderPanel/FormationButton");
             yield return null;
             Assert.IsNull(GameObject.Find("Panel/Apply"));
@@ -125,6 +197,7 @@ namespace OneJourney.Tests.PlayMode
             FormationTests.Click("HeaderPanel/DeckButton");
             yield return null;
             Assert.AreEqual(6, RewardResolver.PendingOptions.Count);
+            Assert.IsNotNull(GameObject.Find("DeckPanel/RelicTab"));
             FormationTests.Click("DeckPanel/Close");
             Options("RewardCard_")[0].onClick.Invoke();
             yield return null;
@@ -139,12 +212,15 @@ namespace OneJourney.Tests.PlayMode
             yield return null;
             FormationTests.Click("HeaderPanel/RelicsButton");
             yield return null;
+            Assert.AreEqual(1, RunSession.EquippedRelics.Count);
+            StringAssert.Contains("1/1", GameObject.Find("Panel/EquippedTitle").GetComponent<TMP_Text>().text);
             StringAssert.Contains("1/8", GameObject.Find("Panel/Summary").GetComponent<TMP_Text>().text);
             FormationTests.Click("Panel/Close");
             Click("ContinueBtn");
             yield return null;
             Assert.AreEqual(GameState.Map, RunSession.CurrentState);
             Assert.AreEqual(ContentRegion.Jungle, RegionMap.Region);
+            Assert.IsNotNull(GameObject.Find("HeaderPanel/RelicsButton"));
             Assert.IsFalse(RewardResolver.HasPendingRewards);
             Assert.IsNotNull(UnityEngine.Object.FindObjectOfType<MapPageView>().PreferredButton);
         }

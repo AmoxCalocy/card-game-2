@@ -39,11 +39,18 @@ namespace OneJourney.Tests.PlayMode
             Directory.Delete(_directory, true);
         }
 
+        private static void SavePartyWithAdrianInFront()
+        {
+            RunSession.StartNewGame(24680);
+            Assert.IsTrue(PartnerRoster.Recruit("P01"));
+            Assert.IsTrue(RunSession.TryApplyFormation(new[] { "P01", "PLAYER" }, out string issue), issue);
+            RunSession.Reset();
+        }
+
         [UnityTest]
         public IEnumerator OpenFormation_MapCancelAndConfirm_OnlyConfirmedOrderPersists()
         {
-            RunSession.StartNewGame(24680);
-            RunSession.Reset();
+            SavePartyWithAdrianInFront();
             Click("Button_继续游戏");
             yield return null;
             Click("FormationButton");
@@ -73,8 +80,7 @@ namespace OneJourney.Tests.PlayMode
         [UnityTest]
         public IEnumerator DragCard_ActiveSlots_ChangesDraftUntilClosed()
         {
-            RunSession.StartNewGame(24680);
-            RunSession.Reset();
+            SavePartyWithAdrianInFront();
             Click("Button_继续游戏");
             yield return null;
             Click("FormationButton");
@@ -109,9 +115,20 @@ namespace OneJourney.Tests.PlayMode
         [UnityTest]
         public IEnumerator ChooseEventOption_NewScout_OpensEditableReserveOnReturnToMap()
         {
+            yield return RecruitFirstPartner("E02", "带回", "P03", "诺克斯");
+        }
+
+        [UnityTest]
+        public IEnumerator ChooseEventOption_HealSentry_OffersAdrianAsFirstReserve()
+        {
+            yield return RecruitFirstPartner("E04", "救治", "P01", "阿德里安");
+        }
+
+        private static IEnumerator RecruitFirstPartner(string eventId, string option, string partnerId, string partnerName)
+        {
             RunSession.StartNewGame(24680);
             int index = RegionMap.ReachableNext().First(i => RegionMap.Nodes[i].Type == NodeType.Event);
-            RegionMap.Nodes[index].EventPoolIds = new[] { "E02" };
+            RegionMap.Nodes[index].EventPoolIds = new[] { eventId };
             RunSession.TryMoveToNode(index);
             RunSession.Reset();
             Click("Button_继续游戏");
@@ -120,26 +137,27 @@ namespace OneJourney.Tests.PlayMode
             Click("FormationButton");
             yield return null;
             AssertHidden("Apply");
+            Assert.AreEqual("旅人", Label("Active/Slot1/Member/Name"));
+            AssertHidden("Active/Slot2/Member");
+            AssertHidden("Reserve/Row1");
             Click("Active/Slot1");
             AssertHidden("Detail/Swap");
             AssertHidden("Detail/Toggle");
             Click("Panel/Cancel");
-            Click("EventDynamic_Option_带回");
+            Click("EventDynamic_Option_" + option);
             yield return null;
             Assert.AreEqual(GameState.Map, RunSession.CurrentState);
             Assert.IsNull(RunSession.NewPartnerId);
-            Assert.AreEqual("诺克斯", Label("Reserve/Row1/Member/Name"));
-            Assert.AreEqual("诺克斯", Label("Detail/Name"));
-            Assert.IsFalse(PartnerRoster.Find("P03").IsInActiveTeam);
+            Assert.AreEqual(partnerName, Label("Reserve/Row1/Member/Name"));
+            Assert.AreEqual(partnerName, Label("Detail/Name"));
+            Assert.IsFalse(PartnerRoster.Find(partnerId).IsInActiveTeam);
             Click("Detail/Toggle");
             yield return null;
-            Click("Detail/Swap");
-            Click("Active/Slot2");
             Click("Detail/Swap");
             Click("Active/Slot1");
             Assert.AreEqual("前排", Label("Active/Slot1/Member/Position"));
             Click("Panel/Apply");
-            CollectionAssert.AreEqual(new[] { "P03", "P01", "PLAYER" }, PartnerRoster.FormationIds());
+            CollectionAssert.AreEqual(new[] { partnerId, "PLAYER" }, PartnerRoster.FormationIds());
             Click("FormationButton");
             yield return null;
             StringAssert.DoesNotContain("已加入", Label("Panel/Notice"));

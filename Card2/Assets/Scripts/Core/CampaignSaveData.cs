@@ -64,6 +64,7 @@ namespace OneJourney.Core
         public string Id;
         public int CurrentHp;
         public bool IsRecruited;
+        public int RecruitmentDeclines;
         public int Loyalty;
         public int Disease;
         public int Fatigue;
@@ -73,6 +74,7 @@ namespace OneJourney.Core
     public sealed class CampaignFlagSaveData
     {
         public bool GrasslandBossDefeated;
+        public bool JungleEliteDefeated;
         public CampAction UsedCampAction;
         public bool SharpenPending;
         public bool EquipPending;

@@ -11,6 +11,7 @@ namespace OneJourney.Tests.EditMode
         {
             RunSession.Reset();
             RunSession.Relics.Clear(); // Reset 保留遗物（跨测试入口），测试间需显式隔离
+            RunSession.SetBossDefeatedForTest(true);
             RunSession.EnterTestPage(GameState.Combat);
             ContentRegistry.Clear();
         }
@@ -20,6 +21,7 @@ namespace OneJourney.Tests.EditMode
         {
             CombatManager.End();
             RewardResolver.Clear();
+            RunSession.SetBossDefeatedForTest(false);
             RunSession.Reset();
             ContentRegistry.Clear();
         }
@@ -415,6 +417,8 @@ namespace OneJourney.Tests.EditMode
             RunSession.StartNewGame(1);
 
             Assert.AreEqual(0, RunSession.Relics.Count, "新游戏清空遗物");
+            Assert.IsFalse(RunSession.RelicManagementUnlocked);
+            Assert.AreEqual(0, RunSession.RelicSlots);
         }
     }
 }
