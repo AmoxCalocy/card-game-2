@@ -226,7 +226,7 @@ namespace OneJourney.Core
             {
                 if (CampaignDeck == null) CampaignDeck = new CampaignDeck(GameStartParameters.StartingDeck);
                 RegionMap.Generate(ContentRegion.Plains, Random);
-                RecordResolution("地图初始化", "草原地图已生成", RegionMap.Nodes.Count + " 个节点 / 4 层");
+                RecordResolution("地图初始化", "草原地图已生成", RegionMap.Nodes.Count + " 个节点 / " + RegionMap.LayerCount + " 层");
             }
             else if (page == GameState.Event)
             {
@@ -429,12 +429,24 @@ namespace OneJourney.Core
         public static bool StartEventFromNode(RegionMapNode node)
         {
             if (node == null || node.EventPoolIds == null || node.EventPoolIds.Length == 0) return false;
-            string eventId = Random.WeightedPick(node.EventPoolIds, EventDrawWeight, out _);
-            if (eventId != null) return StartEvent(eventId);
+            string eventId = ResolveNodeEvent(node);
+            return eventId != null && StartEvent(eventId);
+        }
+
+        private static GameRandom EncounterRandom(RegionMapNode node)
+        {
+            return node.EncounterSeed > 0 ? new GameRandom(node.EncounterSeed) : Random;
+        }
+
+        private static string ResolveNodeEvent(RegionMapNode node)
+        {
+            var rng = EncounterRandom(node);
+            string eventId = rng.WeightedPick(node.EventPoolIds, EventDrawWeight, out _);
+            if (eventId != null) return eventId;
 
             // 若节点池只含已招募的伙伴，用本区域的普通事件兜底。
             var fallback = Array.FindAll(EventCatalog.All, e => e.Region == RegionMap.Region && e.RecruitPartnerId == null);
-            return fallback.Length > 0 && StartEvent(fallback[Random.Next(fallback.Length)].Id);
+            return fallback.Length > 0 ? fallback[rng.Next(fallback.Length)].Id : null;
         }
 
         private static int EventDrawWeight(string eventId)
@@ -1409,7 +1421,7 @@ namespace OneJourney.Core
         {
             public string Result;           // 胜利（垂直切片）/ 失败
             public string Reason;           // 胜负原因
-            public string RegionProgress;   // 区域进度（如 密林 · 第 4 层）
+            public string RegionProgress;   // 区域进度（如 密林 · 第 6 层）
             public string Deck;             // 最终牌组摘要
             public string Partners;         // 伙伴摘要
             public string Resources;        // 资源摘要
@@ -1484,6 +1496,73 @@ namespace OneJourney.Core
             return RegionMap.Region == ContentRegion.Jungle ? "密林" : "草原";
         }
 
+        private static int MoveFoodCost => RegionMap.Region == ContentRegion.Plains
+            ? GameStartParameters.GrasslandMoveFoodCost : GameStartParameters.ForestMoveFoodCost;
+
+        private static int MoveRisk(RegionMapNode node)
+        {
+            int gain = RegionMap.Region == ContentRegion.Plains
+                ? GameStartParameters.GrasslandMoveRisk : GameStartParameters.ForestMoveRisk;
+            return node.Type == NodeType.Elite ? gain + GameStartParameters.EliteMoveRiskExtra : gain;
+        }
+
+        private static string[] AmbushEnemies()
+        {
+            return RegionMap.Region == ContentRegion.Jungle
+                ? new[] { "EN06", "EN08" }
+                : new[] { "EN01", "EN02" };
+        }
+
+        private static EnemyUnit ResolveNodeEnemy(RegionMapNode node)
+        {
+            int index = EncounterRandom(node).Next(node.EnemyPoolIds.Length);
+            return EnemyUnit.CreateById(node.EnemyPoolIds[index]);
+        }
+
+        public static int ScoutRange
+        {
+            get
+            {
+                var scout = PartnerRoster.Find("P03");
+                int range = scout != null && scout.IsAlive && scout.IsInActiveTeam ? 1 : 0;
+                return IsEquipped("R01") ? range + 1 : range;
+            }
+        }
+
+        public static string ScoutEncounter(int index, int selectedIndex, out bool ambush)
+        {
+            ambush = false;
+            if (CurrentState != GameState.Map || index < 0 || index >= RegionMap.Nodes.Count) return null;
+            var node = RegionMap.Nodes[index];
+            int distance = node.Layer - RegionMap.CurrentLayer;
+            if (distance < 1 || distance > ScoutRange || node.Type == NodeType.Camp || node.EncounterSeed <= 0)
+                return null;
+
+            var reachable = RegionMap.ReachableNext();
+            if (distance == 1)
+            {
+                if (!reachable.Contains(index)) return null;
+                int hunger = Food < MoveFoodCost ? GameStartParameters.StarvationRiskGain : 0;
+                if (node.Type != NodeType.Boss &&
+                    (AmbushPending || Risk + hunger + MoveRisk(node) >= GameStartParameters.RiskThreshold))
+                {
+                    ambush = true;
+                    string[] enemies = AmbushEnemies();
+                    return string.Join("+", Array.ConvertAll(enemies, id => EnemyUnit.CreateById(id).DisplayName));
+                }
+            }
+            else if (!reachable.Exists(i => (selectedIndex < 0 || selectedIndex == i)
+                && RegionMap.Nodes[i].NextIndexes.Contains(index)))
+            {
+                return null;
+            }
+
+            // 第二层按当前招募权重预估。上一节点结算后再按新状态计算。
+            return node.Type == NodeType.Event
+                ? EventCatalog.Find(ResolveNodeEvent(node))?.DisplayName
+                : ResolveNodeEnemy(node)?.DisplayName;
+        }
+
         /// <summary>从地图战斗/精英/首领节点进入战斗：按种子从节点敌人池抽取敌人并初始化。</summary>
         public static bool StartNodeCombat(RegionMapNode node)
         {
@@ -1500,8 +1579,7 @@ namespace OneJourney.Core
             var team = BuildCampaignTeam();
 
             var enemies = new System.Collections.Generic.List<CombatUnit>();
-            string enemyId = node.EnemyPoolIds[Random.Next(node.EnemyPoolIds.Length)];
-            var e = EnemyUnit.CreateById(enemyId);
+            var e = ResolveNodeEnemy(node);
             if (e != null) enemies.Add(e);
 
             if (CampaignDeck == null)
@@ -1530,9 +1608,7 @@ namespace OneJourney.Core
         public static bool StartAmbushCombat()
         {
             if (CombatManager.IsActive) return false;
-            string[] ids = RegionMap.Region == ContentRegion.Jungle
-                ? new[] { "EN06", "EN08" }
-                : new[] { "EN01", "EN02" };
+            string[] ids = AmbushEnemies();
 
             var team = BuildCampaignTeam();
 
@@ -1616,9 +1692,7 @@ namespace OneJourney.Core
             int foodBefore = Food;
 
             // 粮食消耗：草原 1 / 密林 2（密林地图 A2-23 接入）
-            int foodCost = RegionMap.Region == ContentRegion.Plains
-                ? GameStartParameters.GrasslandMoveFoodCost
-                : GameStartParameters.ForestMoveFoodCost;
+            int foodCost = MoveFoodCost;
 
             var effects = new System.Collections.Generic.List<string>();
             if (Food >= foodCost)
@@ -1636,10 +1710,7 @@ namespace OneJourney.Core
             }
 
             // 风险增长：区域基础 + 精英额外
-            int riskGain = RegionMap.Region == ContentRegion.Plains
-                ? GameStartParameters.GrasslandMoveRisk
-                : GameStartParameters.ForestMoveRisk;
-            if (node.Type == NodeType.Elite) riskGain += GameStartParameters.EliteMoveRiskExtra;
+            int riskGain = MoveRisk(node);
             Risk = System.Math.Min(Risk + riskGain, GameStartParameters.RiskThreshold);
             effects.Add("风险 +" + riskGain + "（当前 " + Risk + "/" + GameStartParameters.RiskThreshold + "）");
 

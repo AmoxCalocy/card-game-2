@@ -12,7 +12,7 @@ namespace OneJourney.Core
     /// </summary>
     public static class CampaignSaveService
     {
-        public const int CurrentSchemaVersion = 4;
+        public const int CurrentSchemaVersion = 5;
 
         private const string PrimaryFileName = "campaign-save.json";
         private const string BackupFileName = "campaign-save.backup.json";
@@ -275,6 +275,9 @@ namespace OneJourney.Core
                 }
 
                 data = JsonUtility.FromJson<CampaignSaveData>(envelope.Payload);
+                // 旧版没有层数字段，保留已生成的四层拓扑，不消耗随机数。
+                if (envelope.SchemaVersion < 5 && data?.Map != null)
+                    data.Map.LayerCount = 4;
                 if (envelope.SchemaVersion == 1) MigrateVersionOneHealth(data);
                 bool legacySlots = envelope.SchemaVersion < 3;
                 if (!CampaignSaveValidator.Validate(data, out issue, legacySlots))
@@ -379,7 +382,7 @@ namespace OneJourney.Core
             int layer = 0;
             if (data.Map.CurrentNodeIndex >= 0 && data.Map.CurrentNodeIndex < data.Map.Nodes.Count)
                 layer = data.Map.Nodes[data.Map.CurrentNodeIndex].Layer;
-            return prefix + "：" + region + "第 " + layer + " 层，种子 " + data.Seed;
+            return prefix + "：" + region + "第 " + layer + "/" + data.Map.LayerCount + " 层，种子 " + data.Seed;
         }
 
         private static void SetStatus(bool hasValidSave, string message)
@@ -522,6 +525,14 @@ namespace OneJourney.Core
             return true;
         }
 
+        private static readonly string[][] LegacyMapLayers =
+        {
+            new[] { "Combat", "Event", "Camp" },
+            new[] { "Combat", "Event", "Elite" },
+            new[] { "Combat", "Event", "Camp" },
+            new[] { "Boss" }
+        };
+
         private static bool ValidateMap(RegionMapSaveData map, out string issue)
         {
             issue = null;
@@ -529,22 +540,34 @@ namespace OneJourney.Core
                 return Fail("地图关键字段缺失", out issue);
             if (map.Region != (int)ContentRegion.Plains && map.Region != (int)ContentRegion.Jungle)
                 return Fail("区域无效", out issue);
-            if (map.Nodes.Count != 10) return Fail("地图节点数量不完整", out issue);
+            var layers = JourneyRules.Current.MapLayers;
+            bool legacy = map.LayerCount == 4;
+            if (!legacy && (layers == null || map.LayerCount != layers.Length))
+                return Fail("地图层数无效", out issue);
             if (map.CurrentNodeIndex < -1 || map.CurrentNodeIndex >= map.Nodes.Count)
                 return Fail("当前节点索引无效", out issue);
 
             var ids = new HashSet<string>();
-            int[] layerCounts = new int[RegionMap.LayerCount + 1];
+            var remaining = new List<string>[map.LayerCount];
+            for (int row = 0; row < map.LayerCount; row++)
+            {
+                // 旧地图也会在下一次保存时写为版本 5，按实际层数校验。
+                string[] types = legacy ? LegacyMapLayers[row] : layers[row]?.Nodes;
+                if (types == null || types.Length == 0) return Fail("地图层配置无效", out issue);
+                remaining[row] = new List<string>(types);
+            }
             int[] incoming = new int[map.Nodes.Count];
             for (int i = 0; i < map.Nodes.Count; i++)
             {
                 var node = map.Nodes[i];
                 if (node == null || string.IsNullOrEmpty(node.Id) || !ids.Add(node.Id)) return Fail("地图节点 ID 缺失或重复", out issue);
-                if (node.Layer < 1 || node.Layer > RegionMap.LayerCount) return Fail("地图层数无效", out issue);
+                if (node.EncounterSeed < 0) return Fail("地图遭遇种子无效", out issue);
+                if (node.Layer < 1 || node.Layer > map.LayerCount) return Fail("地图层数无效", out issue);
                 if (!Enum.IsDefined(typeof(NodeType), node.Type)) return Fail("地图节点类型无效", out issue);
                 if (string.IsNullOrEmpty(node.DisplayName) || node.EnemyPoolIds == null || node.EventPoolIds == null || node.NextIndexes == null)
                     return Fail("地图节点关键字段缺失", out issue);
-                layerCounts[node.Layer]++;
+                if (!remaining[node.Layer - 1].Remove(((NodeType)node.Type).ToString()))
+                    return Fail("地图层节点构成无效", out issue);
 
                 var type = (NodeType)node.Type;
                 if (type == NodeType.Event)
@@ -571,12 +594,12 @@ namespace OneJourney.Core
                     if (map.Nodes[next] == null || map.Nodes[next].Layer != node.Layer + 1) return Fail("地图连接未指向下一层", out issue);
                     incoming[next]++;
                 }
-                if (node.Layer < RegionMap.LayerCount && node.NextIndexes.Count == 0) return Fail("非末层节点缺少出边", out issue);
-                if (node.Layer == RegionMap.LayerCount && node.NextIndexes.Count != 0) return Fail("末层节点不应有出边", out issue);
+                if (node.Layer < map.LayerCount && node.NextIndexes.Count == 0) return Fail("非末层节点缺少出边", out issue);
+                if (node.Layer == map.LayerCount && node.NextIndexes.Count != 0) return Fail("末层节点不应有出边", out issue);
             }
 
-            if (layerCounts[1] != 3 || layerCounts[2] != 3 || layerCounts[3] != 3 || layerCounts[4] != 1)
-                return Fail("地图层节点构成无效", out issue);
+            foreach (var types in remaining)
+                if (types.Count != 0) return Fail("地图节点数量不完整", out issue);
             for (int i = 0; i < map.Nodes.Count; i++)
                 if (map.Nodes[i].Layer > 1 && incoming[i] == 0) return Fail("地图节点缺少入边", out issue);
 

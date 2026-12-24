@@ -25,6 +25,9 @@ namespace OneJourney.Core
 
         private MapNodeVisualState _state;
         private bool _selected;
+        private string _layer;
+        private string _encounter;
+        private bool _ambush;
 
         public Button Button => _button;
         public RectTransform RectTransform => (RectTransform)transform;
@@ -33,11 +36,23 @@ namespace OneJourney.Core
         {
             _iconText.text = icon;
             _titleText.text = title;
-            _layerText.text = layer;
+            _layer = layer;
+            _encounter = null;
+            _ambush = false;
+            _layerText.enableAutoSizing = true;
+            _layerText.fontSizeMin = 11f;
             _state = state;
             _selected = false;
             _button.interactable = state == MapNodeVisualState.Reachable;
             _button.onClick.RemoveAllListeners();
+            ApplyVisual();
+        }
+
+        public void SetScouting(string encounter, bool ambush)
+        {
+            if (_encounter == encounter && _ambush == ambush) return;
+            _encounter = encounter;
+            _ambush = ambush;
             ApplyVisual();
         }
 
@@ -85,7 +100,7 @@ namespace OneJourney.Core
                 default:
                     background = new Color(0.12f, 0.15f, 0.20f, 1f);
                     icon = new Color(0.24f, 0.27f, 0.32f, 1f);
-                    text = new Color(0.54f, 0.57f, 0.62f, 1f);
+                    text = new Color(0.65f, 0.69f, 0.75f, 1f);
                     outline = new Color(0.30f, 0.33f, 0.38f, 1f);
                     stateText = "未开放";
                     showOutline = false;
@@ -104,7 +119,13 @@ namespace OneJourney.Core
             _background.color = background;
             _iconBackground.color = icon;
             _titleText.color = text;
-            _layerText.color = text;
+            _layerText.text = _encounter ?? _layer;
+            _layerText.fontSizeMax = _encounter == null ? 14f : 16f;
+            _layerText.color = _encounter == null ? text : new Color(1f, 0.85f, 0.48f, 1f);
+            if (_encounter != null && _state == MapNodeVisualState.Future)
+                stateText = "预计遭遇";
+            if (_ambush)
+                stateText = _selected ? "伏击 · 再次确认" : "伏击 · 可前往";
             _stateText.color = text;
             _stateText.text = stateText;
             _outline.effectColor = outline;

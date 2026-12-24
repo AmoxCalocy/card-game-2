@@ -89,6 +89,7 @@ namespace OneJourney.Core
     [Serializable]
     public sealed class RegionMapSaveData
     {
+        public int LayerCount;
         public int Region;
         public int CurrentNodeIndex;
         public List<int> VisitedIndexes;
@@ -99,6 +100,7 @@ namespace OneJourney.Core
     [Serializable]
     public sealed class RegionMapNodeSaveData
     {
+        public int EncounterSeed;
         public string Id;
         public int Layer;
         public int Type;

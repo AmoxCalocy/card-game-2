@@ -92,38 +92,23 @@ namespace OneJourney.Tests.EditMode
         [Test]
         public void Move_EliteNode_ExtraRisk()
         {
-            // 用多个种子找一条能到达精英的路径
-            int[] seeds = { 7, 77, 777, 2024 };
-            int elite = -1;
-            bool moved = false;
-            foreach (int seed in seeds)
-            {
-                RunSession.Reset();
-                RunSession.StartNewGame(1);
-                RegionMap.Clear();
-                RegionMap.Generate(ContentRegion.Plains, new GameRandom(seed));
-
-                var first = RegionMap.ReachableNext();
-                if (first.Count == 0) continue;
-                RunSession.TryMoveToNode(first[0]);
-
-                var reachable2 = RegionMap.ReachableNext();
-                foreach (int idx in reachable2)
-                {
-                    if (RegionMap.Nodes[idx].Type == NodeType.Elite)
-                    {
-                        elite = idx;
-                        moved = true;
-                        break;
-                    }
-                }
-                if (moved) break;
-            }
-            Assert.IsTrue(moved, "应能找到精英节点路径");
-
+            MoveBeforeThirdLayerElite();
+            int elite = RegionMap.ReachableNext().Find(i => RegionMap.Nodes[i].Type == NodeType.Elite);
+            Assert.GreaterOrEqual(elite, 0);
             int riskBefore = RunSession.Risk;
             RunSession.TryMoveToNode(elite);
             Assert.AreEqual(riskBefore + 2, RunSession.Risk, "精英节点风险 +2（基础 1+额外 1）");
+        }
+
+        internal static void MoveBeforeThirdLayerElite()
+        {
+            int first = RegionMap.ReachableNext().Find(i => RegionMap.Nodes[i].NextIndexes.Exists(
+                second => RegionMap.Nodes[second].NextIndexes.Exists(next => RegionMap.Nodes[next].Type == NodeType.Elite)));
+            Assert.GreaterOrEqual(first, 0);
+            RunSession.TryMoveToNode(first);
+            int secondIndex = RegionMap.ReachableNext().Find(i =>
+                RegionMap.Nodes[i].NextIndexes.Exists(next => RegionMap.Nodes[next].Type == NodeType.Elite));
+            RunSession.TryMoveToNode(secondIndex);
         }
 
         [Test]
@@ -160,9 +145,12 @@ namespace OneJourney.Tests.EditMode
                 Assert.GreaterOrEqual(reachable.Count, 1);
                 RunSession.TryMoveToNode(reachable[0]);
             }
-            Assert.AreEqual(foodBefore - 4, RunSession.Food, "4 层移动共消耗 4 粮食");
+            Assert.AreEqual(foodBefore - 6, RunSession.Food, "草原 6 层共消耗 6 粮食");
             Assert.AreEqual(0, RunSession.PlayerFatigue, "初始 14 粮食足够全程，无惩罚");
-            Assert.AreEqual(4, RunSession.Risk, "4 次移动风险 +4");
+            int expectedRisk = 6;
+            foreach (int index in RegionMap.Path)
+                if (RegionMap.Nodes[index].Type == NodeType.Elite) expectedRisk++;
+            Assert.AreEqual(expectedRisk, RunSession.Risk);
         }
 
         [Test]

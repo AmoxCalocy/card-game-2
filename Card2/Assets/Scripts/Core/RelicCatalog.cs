@@ -18,7 +18,7 @@ namespace OneJourney.Core
             new RelicDef
             {
                 Id = "R01", DisplayName = "旅人罗盘",
-                EffectText = "选中节点时汇总下一层可达路线，与诺克斯不叠加"
+                EffectText = "装备后侦察下一层可达节点的敌人和事件。诺克斯上阵再看一层。"
             },
             new RelicDef
             {

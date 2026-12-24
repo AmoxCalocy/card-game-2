@@ -225,6 +225,7 @@ namespace OneJourney.Core
             _formation.Show(newId, () =>
             {
                 if (RunSession.CurrentState == GameState.Camp) RefreshCampButtons();
+                else if (RunSession.CurrentState == GameState.Map) RefreshMapPage();
             });
             if (newId != null) RunSession.AcknowledgeNewPartner();
         }
@@ -1644,14 +1645,13 @@ namespace OneJourney.Core
         private static string BuildMapRiskHint()
         {
             bool jungle = RegionMap.Region == ContentRegion.Jungle;
-            string riskGain = jungle ? "密林移动 +2" : "草原移动 +1";
+            int gain = jungle ? GameStartParameters.ForestMoveRisk : GameStartParameters.GrasslandMoveRisk;
             string ambush = jungle ? "伏匪+毒丝蛛" : "路匪+野犬";
-            string hint = "风险 " + RunSession.Risk + "/" + GameStartParameters.RiskThreshold
-                + "  ·  " + riskGain
-                + "  ·  精英额外 +1"
-                + "  ·  满值触发伏击（" + ambush + "，精英奖励）";
-            if (RunSession.AmbushPending) hint = $"下次移动触发危机伏击（{ambush}，精英奖励）  ·  风险 {RunSession.Risk}/{GameStartParameters.RiskThreshold}";
-            return hint;
+            string risk = $"{RunSession.Risk}/{GameStartParameters.RiskThreshold}";
+            if (RunSession.AmbushPending)
+                return $"下次移动触发危机伏击（{ambush}，精英奖励） · 风险 {risk}";
+            return $"{risk}  ·  移动 +{gain}  ·  精英额外 +{GameStartParameters.EliteMoveRiskExtra}"
+                + $"  ·  满值触发伏击（{ambush}，精英奖励）";
         }
 
         private static string BuildMapDescription()

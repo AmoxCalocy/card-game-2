@@ -129,9 +129,13 @@ namespace OneJourney.Tests.PlayMode
 
         private static IEnumerator WinEliteFromCheckpoint()
         {
-            int first = RegionMap.ReachableNext().First(i =>
-                RegionMap.Nodes[i].NextIndexes.Any(next => RegionMap.Nodes[next].Type == NodeType.Elite));
+            int first = RegionMap.ReachableNext().Find(i => RegionMap.Nodes[i].NextIndexes.Exists(
+                second => RegionMap.Nodes[second].NextIndexes.Exists(next => RegionMap.Nodes[next].Type == NodeType.Elite)));
+            Assert.GreaterOrEqual(first, 0);
             RunSession.TryMoveToNode(first);
+            int secondIndex = RegionMap.ReachableNext().Find(i =>
+                RegionMap.Nodes[i].NextIndexes.Exists(next => RegionMap.Nodes[next].Type == NodeType.Elite));
+            RunSession.TryMoveToNode(secondIndex);
             RunSession.TryMoveToNode(RegionMap.ReachableNext().First(i => RegionMap.Nodes[i].Type == NodeType.Elite));
             RunSession.Reset();
             Click("Button_继续游戏");
@@ -153,12 +157,13 @@ namespace OneJourney.Tests.PlayMode
         {
             // 固定种子建立首领入口检查点，走继续游戏和真实出牌回调。
             RunSession.StartNewGame(1746728912);
-            for (int layer = 1; layer <= 4; layer++)
+            for (int layer = 1; layer <= RegionMap.LayerCount; layer++)
                 RunSession.TryMoveToNode(RegionMap.ReachableNext().First());
 
             RunSession.Reset();
             Click("Button_继续游戏");
             yield return null;
+            Assert.AreEqual(6, RegionMap.CurrentLayer);
             Assert.AreEqual("EN05", CombatManager.EnemyTeam[0].Id);
             Assert.IsNull(GameObject.Find("TopBar/RelicsButton"));
             Assert.AreEqual(0, RunSession.RelicSlots);

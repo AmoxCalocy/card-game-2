@@ -24,6 +24,28 @@ namespace OneJourney.Core
         private UnityAction<int> _onNodeConfirmed;
         private int _selectedIndex = -1;
         private string _progress;
+        private int _layerCount;
+
+        private void OnRectTransformDimensionsChange()
+        {
+            FitPanels();
+        }
+
+        private void FitPanels()
+        {
+            if (_nodeLayer == null || _regionTitleText == null) return;
+            var header = (RectTransform)_regionTitleText.transform.parent;
+            var routes = (RectTransform)_nodeLayer.parent;
+            Rect page = ((RectTransform)transform).rect;
+            if (page.width <= 0f || page.height <= 0f) return;
+
+            const float gap = 10f;
+            float height = header.rect.height + gap + routes.rect.height;
+            float scale = Mathf.Min(page.width / (routes.rect.width + 36f), page.height / height);
+            header.localScale = routes.localScale = new Vector3(scale, scale, 1f);
+            header.anchoredPosition = new Vector2(-header.rect.width, height) * (scale * 0.5f);
+            routes.anchoredPosition = new Vector2(-routes.rect.width, -height) * (scale * 0.5f);
+        }
 
         public Button PreferredButton
         {
@@ -47,6 +69,8 @@ namespace OneJourney.Core
             ClearMap();
 
             _nodes = nodes;
+            _layerCount = RegionMap.LayerCount;
+            FitPanels();
             _onNodeConfirmed = onNodeConfirmed;
             _selectedIndex = -1;
 
@@ -58,8 +82,8 @@ namespace OneJourney.Core
                 ? new Color(0.13f, 0.28f, 0.21f, 1f)
                 : new Color(0.25f, 0.31f, 0.20f, 1f);
             _progressText.text = currentNodeIndex < 0
-                ? "尚未出发 · 共 " + RegionMap.LayerCount + " 层"
-                : "已抵达第 " + nodes[currentNodeIndex].Layer + " 层 · 剩余 " + RegionMap.RemainingLayers + " 层";
+                ? "尚未出发 · 共 " + _layerCount + " 层"
+                : "第 " + RegionMap.CurrentLayer + "/" + _layerCount + " 层 · 剩余 " + RegionMap.RemainingLayers + " 层";
             _progress = _progressText.text;
             _resourceText.text = resources;
             _riskText.text = (RunSession.AmbushPending ? "【危机】" : "【风险】") + riskHint;
@@ -83,6 +107,7 @@ namespace OneJourney.Core
                     "第 " + nodes[i].Layer + " 层", state);
             }
 
+            RefreshScouting();
             LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)transform);
         }
 
@@ -140,6 +165,15 @@ namespace OneJourney.Core
             }
         }
 
+        private void RefreshScouting()
+        {
+            foreach (var pair in _nodeViews)
+            {
+                string encounter = RunSession.ScoutEncounter(pair.Key, _selectedIndex, out bool ambush);
+                pair.Value.SetScouting(encounter, ambush);
+            }
+        }
+
         private void OnNodePressed(int nodeIndex)
         {
             if (_selectedIndex == nodeIndex)
@@ -154,7 +188,8 @@ namespace OneJourney.Core
             _selectedIndex = nodeIndex;
             MapNodeView view = _nodeViews[nodeIndex];
             view.SetSelected(true);
-            if (RunSession.IsEquipped("R01") || PartnerRoster.Find("P03")?.IsInActiveTeam == true)
+            RefreshScouting();
+            if (RunSession.ScoutRange > 0)
             {
                 var next = new List<string>();
                 foreach (int index in _nodes[nodeIndex].NextIndexes)
@@ -171,6 +206,7 @@ namespace OneJourney.Core
                 selected.SetSelected(false);
             _selectedIndex = -1;
             _progressText.text = _progress;
+            RefreshScouting();
             return true;
         }
 
@@ -209,23 +245,41 @@ namespace OneJourney.Core
 
         private float RowY(int row)
         {
-            float height = _nodeLayer != null && _nodeLayer.rect.height > 0f ? _nodeLayer.rect.height : 566f;
-            const float verticalMargin = 56f;
-            float usableHeight = Mathf.Max(400f, height - verticalMargin * 2f);
-            return -usableHeight * 0.5f + usableHeight * Mathf.Clamp(row, 0, 4) / 4f;
+            float margin = _nodePrefab.RectTransform.rect.height * 0.5f + 12f;
+            float halfSpan = _nodeLayer.rect.height * 0.5f - margin;
+            return Mathf.Lerp(-halfSpan, halfSpan, (float)row / _layerCount);
         }
 
         private void UpdateGuideRows()
         {
-            if (_nodeLayer == null || _nodeLayer.parent == null) return;
-            Transform routePanel = _nodeLayer.parent;
-            for (int row = 0; row <= 4; row++)
+            Transform panel = _nodeLayer.parent;
+            for (int row = 0; row <= _layerCount; row++)
             {
                 float y = RowY(row);
-                RectTransform guide = routePanel.Find("Guide_" + row) as RectTransform;
-                if (guide != null) guide.anchoredPosition = new Vector2(guide.anchoredPosition.x, y);
-                RectTransform label = routePanel.Find("GuideLabel_" + row) as RectTransform;
-                if (label != null) label.anchoredPosition = new Vector2(label.anchoredPosition.x, y);
+                Place("Guide_", row, y);
+                var label = Place("GuideLabel_", row, y);
+                label.GetComponent<TMP_Text>().text = row == 0 ? "起点" : "第 " + row + " 层";
+            }
+
+            // 同一页面可在新局和旧存档之间切换，复用多出的行。
+            for (int row = _layerCount + 1; panel.Find("Guide_" + row) != null; row++)
+            {
+                panel.Find("Guide_" + row).gameObject.SetActive(false);
+                panel.Find("GuideLabel_" + row).gameObject.SetActive(false);
+            }
+
+            RectTransform Place(string prefix, int row, float y)
+            {
+                var item = panel.Find(prefix + row) as RectTransform;
+                if (item == null)
+                {
+                    item = Instantiate((RectTransform)panel.Find(prefix + 1), panel);
+                    item.name = prefix + row;
+                    item.SetSiblingIndex(_connectionLayer.GetSiblingIndex());
+                }
+                item.gameObject.SetActive(true);
+                item.anchoredPosition = new Vector2(item.anchoredPosition.x, y);
+                return item;
             }
         }
 

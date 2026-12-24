@@ -59,7 +59,7 @@ namespace OneJourney.Tests.EditMode
             var s = RunSession.LastSettlement;
             Assert.IsNotNull(s);
             Assert.AreEqual("胜利（垂直切片）", s.Result);
-            StringAssert.Contains("密林", s.RegionProgress);
+            Assert.AreEqual("密林 · 第 6 层", s.RegionProgress);
             Assert.AreEqual(42, s.Seed);
             Assert.GreaterOrEqual(s.ElapsedSeconds, 0, "记录用时（测试瞬时可为 0）");
             Assert.IsFalse(string.IsNullOrEmpty(s.Deck));
@@ -151,7 +151,7 @@ namespace OneJourney.Tests.EditMode
         private static RegionMapNode WalkToBossNode()
         {
             int guard = 0;
-            while (RegionMap.CurrentLayer < 3 && guard++ < 20)
+            while (RegionMap.CurrentLayer < RegionMap.LayerCount - 1 && guard++ < 20)
             {
                 var reachable = RegionMap.ReachableNext();
                 if (reachable.Count == 0) return null;

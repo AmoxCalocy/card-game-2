@@ -10,6 +10,13 @@ namespace OneJourney.Core
         public static JourneyRules Current => _current ?? (_current =
             JsonUtility.FromJson<JourneyRules>(Resources.Load<TextAsset>("Configs/JourneyRules").text));
 
+        [Serializable]
+        public sealed class MapLayer
+        {
+            public string[] Nodes;
+        }
+
+        public MapLayer[] MapLayers;
         public int ActiveLimit;
         public int ReserveLimit;
         public int CopyLimit;

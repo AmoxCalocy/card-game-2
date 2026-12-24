@@ -6,7 +6,8 @@ namespace OneJourney.Core
     public class RegionMapNode
     {
         public string Id;
-        public int Layer;              // 1-4
+        public int EncounterSeed;
+        public int Layer;              // 起点之后从 1 计数
         public NodeType Type;
         public string DisplayName;
         public string[] EnemyPoolIds;  // 战斗/精英/首领节点的敌人池（可空）
@@ -29,13 +30,11 @@ namespace OneJourney.Core
 
     /// <summary>
     /// 区域节点地图（A2-17，配置表 §9）。
-    /// 固定 4 层；起点连接第一层所有节点；第 1-3 层每个节点至少连接下一层 1 个节点；
-    /// 第 3 层所有节点连接第 4 层首领；不存在回退连接。
-    /// 层内节点顺序与连接由随机种子决定。
+    /// 同列贯通，相邻列随机分支，末层汇合至首领。旧档继续沿用存档中的地图。
     /// </summary>
     public static class RegionMap
     {
-        public const int LayerCount = 4;
+        public static int LayerCount { get; private set; }
 
         public static IReadOnlyList<RegionMapNode> Nodes => _nodes;
         public static bool IsGenerated { get; private set; }
@@ -52,17 +51,17 @@ namespace OneJourney.Core
             return _visited.Contains(nodeIndex);
         }
 
-        /// <summary>当前层：起点为 0，进入节点后为节点所在层（1-4）。</summary>
+        /// <summary>当前层：起点为 0，进入节点后为节点所在层。</summary>
         public static int CurrentLayer => CurrentNodeIndex < 0 ? 0 : _nodes[CurrentNodeIndex].Layer;
 
-        /// <summary>剩余层数（含当前层向后的完整层数；起点时为 4）。</summary>
+        /// <summary>剩余层数（含当前层向后的完整层数）。</summary>
         public static int RemainingLayers => LayerCount - CurrentLayer;
 
         private static readonly List<RegionMapNode> _nodes = new List<RegionMapNode>();
         private static readonly List<int> _visited = new List<int>();
         private static readonly List<int> _path = new List<int>();
 
-        /// <summary>生成指定区域的地图（��原/密林，配置表 §9）。失败时返回 false 并记录原因。</summary>
+        /// <summary>生成指定区域的地图（草原/密林，配置表 §9）。失败时返回 false 并记录原因。</summary>
         public static bool Generate(ContentRegion region, GameRandom rng)
         {
             Clear();
@@ -74,7 +73,7 @@ namespace OneJourney.Core
             }
 
             Region = region;
-            var r = rng;
+            var layers = JourneyRules.Current.MapLayers;
             bool jungle = region == ContentRegion.Jungle;
 
             // 区域池（配置表 §9）：草原 EN01/02/04 与 E01-E10；密林 EN06/07/09 与 E11-E20
@@ -83,57 +82,51 @@ namespace OneJourney.Core
             string[] bossPool = jungle ? new[] { "EN10" } : new[] { "EN05" };
             string[] eventPool = jungle ? JungleEventPool() : PlainsEventPool();
 
-            // 第 1 层：普通战斗、事件、营地各 1
-            var layer1 = new List<RegionMapNode>
-            {
-                MakeCombatNode(1, combatPool),
-                MakeEventNode(1, eventPool),
-                MakeCampNode(1)
-            };
+            if (layers == null || layers.Length < 2 || layers[0]?.Nodes == null || rng == null)
+                return InvalidLayout();
 
-            // 第 2 层：普通战斗、事件、精英各 1
-            var layer2 = new List<RegionMapNode>
+            int width = layers[0].Nodes.Length;
+            int elites = 0;
+            for (int row = 0; row < layers.Length; row++)
             {
-                MakeCombatNode(2, combatPool),
-                MakeEventNode(2, eventPool),
-                MakeEliteNode(2, elitePool)
-            };
+                var types = layers[row]?.Nodes;
+                bool last = row == layers.Length - 1;
+                if (types == null || types.Length != (last ? 1 : width)) return InvalidLayout();
 
-            // 第 3 层：普通战斗、事件、营地各 1
-            var layer3 = new List<RegionMapNode>
-            {
-                MakeCombatNode(3, combatPool),
-                MakeEventNode(3, eventPool),
-                MakeCampNode(3)
-            };
+                var nodes = new List<RegionMapNode>();
+                foreach (string name in types)
+                {
+                    if (!System.Enum.TryParse(name, out NodeType type) || type.ToString() != name
+                        || !System.Enum.IsDefined(typeof(NodeType), type) || (type == NodeType.Boss) != last)
+                        return InvalidLayout();
 
-            // 第 4 层：区域首领
-            var layer4 = new List<RegionMapNode>
-            {
-                MakeBossNode(4, bossPool)
-            };
+                    if (type == NodeType.Elite) elites++;
+                    nodes.Add(new RegionMapNode
+                    {
+                        Layer = row + 1,
+                        Type = type,
+                        DisplayName = RegionMapNode.NodeTypeName(type),
+                        EnemyPoolIds = type == NodeType.Combat ? combatPool : type == NodeType.Elite ? elitePool
+                            : type == NodeType.Boss ? bossPool : null,
+                        EventPoolIds = type == NodeType.Event ? eventPool : null
+                    });
+                }
 
-            // 层内顺序由种子决定
-            r.Shuffle(layer1);
-            r.Shuffle(layer2);
-            r.Shuffle(layer3);
-
-            var layers = new[] { layer1, layer2, layer3, layer4 };
-            foreach (var layer in layers)
-            {
-                foreach (var node in layer)
+                rng.Shuffle(nodes);
+                foreach (var node in nodes)
                 {
                     node.Id = "M" + (_nodes.Count + 1);
                     _nodes.Add(node);
                 }
             }
 
-            // 层间连接：第 1-3 层每个节点至少连 1 个下一层节点；下一层每个节点至少 1 条入边
-            for (int i = 0; i < 3; i++)
-            {
-                ConnectLayers(layers[i], layers[i + 1], r);
-            }
+            // 精英少于列数，至少有一条贯通起点与首领的直线不经过精英。
+            if (elites >= width) return InvalidLayout();
+            LayerCount = layers.Length;
+            for (int row = 0; row < LayerCount - 1; row++)
+                ConnectLayers(row * width, width, row == LayerCount - 2, rng);
 
+            AssignEncounterSeeds(rng);
             IsGenerated = true;
             return true;
         }
@@ -215,6 +208,7 @@ namespace OneJourney.Core
             var data = new RegionMapSaveData
             {
                 Region = (int)Region,
+                LayerCount = LayerCount,
                 CurrentNodeIndex = CurrentNodeIndex,
                 VisitedIndexes = new List<int>(_visited),
                 Path = new List<int>(_path),
@@ -225,6 +219,7 @@ namespace OneJourney.Core
             {
                 data.Nodes.Add(new RegionMapNodeSaveData
                 {
+                    EncounterSeed = node.EncounterSeed,
                     Id = node.Id,
                     Layer = node.Layer,
                     Type = (int)node.Type,
@@ -242,10 +237,12 @@ namespace OneJourney.Core
         {
             Clear();
             Region = (ContentRegion)data.Region;
+            LayerCount = data.LayerCount;
             foreach (var saved in data.Nodes)
             {
                 var node = new RegionMapNode
                 {
+                    EncounterSeed = saved.EncounterSeed,
                     Id = saved.Id,
                     Layer = saved.Layer,
                     Type = (NodeType)saved.Type,
@@ -260,6 +257,7 @@ namespace OneJourney.Core
             _visited.AddRange(data.VisitedIndexes);
             _path.AddRange(data.Path);
             CurrentNodeIndex = data.CurrentNodeIndex;
+            AssignEncounterSeeds(RunSession.Random);
             IsGenerated = true;
         }
 
@@ -270,6 +268,7 @@ namespace OneJourney.Core
             _path.Clear();
             CurrentNodeIndex = -1;
             IsGenerated = false;
+            LayerCount = 0;
             Region = ContentRegion.None;
         }
 
@@ -285,68 +284,41 @@ namespace OneJourney.Core
             return new[] { "E11", "E12", "E13", "E14", "E15", "E16", "E17", "E18", "E19", "E20" };
         }
 
-        private static RegionMapNode MakeCombatNode(int layer, string[] enemies)
+        // 仅为未走过且缺少种子的节点补值。旧档当前入口仍从存档中的随机状态开始。
+        private static void AssignEncounterSeeds(GameRandom rng)
         {
-            return new RegionMapNode { Layer = layer, Type = NodeType.Combat, DisplayName = "战斗", EnemyPoolIds = enemies };
-        }
-
-        private static RegionMapNode MakeEventNode(int layer, string[] events)
-        {
-            return new RegionMapNode { Layer = layer, Type = NodeType.Event, DisplayName = "事件", EventPoolIds = events };
-        }
-
-        private static RegionMapNode MakeCampNode(int layer)
-        {
-            return new RegionMapNode { Layer = layer, Type = NodeType.Camp, DisplayName = "营地" };
-        }
-
-        private static RegionMapNode MakeEliteNode(int layer, string[] enemies)
-        {
-            return new RegionMapNode { Layer = layer, Type = NodeType.Elite, DisplayName = "精英", EnemyPoolIds = enemies };
-        }
-
-        private static RegionMapNode MakeBossNode(int layer, string[] enemies)
-        {
-            return new RegionMapNode { Layer = layer, Type = NodeType.Boss, DisplayName = "首领", EnemyPoolIds = enemies };
-        }
-
-        /// <summary>连接上下两层：下层每个节点至少 1 条入边，上层每个节点至少 1 条出边。</summary>
-        private static void ConnectLayers(List<RegionMapNode> upper, List<RegionMapNode> lower, GameRandom rng)
-        {
-            // 1) 为下层每个节点随机分配一个上层节点作入边（保证下层可达）
-            foreach (var low in lower)
+            GameRandom.TryCreate(rng.CaptureState(), out var stream, out _);
+            foreach (var node in _nodes)
             {
-                var up = upper[rng.Next(upper.Count)];
-                up.NextIndexes.Add(Index(low));
+                int seed = stream.Next(1, int.MaxValue);
+                if (node.EncounterSeed == 0 && node.Layer > CurrentLayer)
+                    node.EncounterSeed = seed;
             }
+        }
 
-            // 2) 上层每个节点若还没有出边，随机补一条（保证上层出边）
-            foreach (var up in upper)
-            {
-                if (up.NextIndexes.Count == 0)
-                {
-                    var low = lower[rng.Next(lower.Count)];
-                    up.NextIndexes.Add(Index(low));
-                }
-            }
+        private static bool InvalidLayout()
+        {
+            Clear();
+            RunRecord.Log(RecordCategory.General, "地图生成失败：请检查 JourneyRules.MapLayers 的节点类型、列数、精英数量与首领层");
+            return false;
+        }
 
-            // 3) 随机补充：上层每个节点以 50% 概率再多连一个未连接的下层节点（增加分支）
-            foreach (var up in upper)
+        private static void ConnectLayers(int start, int width, bool toBoss, GameRandom rng)
+        {
+            int next = start + width;
+            for (int col = 0; col < width; col++)
+                _nodes[start + col].NextIndexes.Add(toBoss ? next : next + col);
+
+            if (toBoss) return;
+
+            // 每对相邻列只加一条斜线，避免相互交叉。
+            for (int col = 0; col < width - 1; col++)
             {
                 if (rng.Next(2) == 0)
-                {
-                    var low = lower[rng.Next(lower.Count)];
-                    if (!up.NextIndexes.Contains(Index(low)))
-                    {
-                        up.NextIndexes.Add(Index(low));
-                    }
-                }
+                    _nodes[start + col].NextIndexes.Add(next + col + 1);
+                else
+                    _nodes[start + col + 1].NextIndexes.Add(next + col);
             }
-        }
-
-        private static int Index(RegionMapNode node)
-        {
-            return _nodes.IndexOf(node);
         }
     }
 }

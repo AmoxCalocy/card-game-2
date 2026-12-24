@@ -4,7 +4,7 @@ injectMode: inherit
 aiEditMode: inherit
 ---
 
-# 架构与文件职责（截至 2026-12-23）
+# 架构与文件职责（截至 2026-12-24）
 
 ## 目录与程序集
 - `Assets/Scripts/Core/` — 核心运行时逻辑（程序集 OneJourney.Core，无外部引用）。
@@ -50,9 +50,10 @@ aiEditMode: inherit
 - `CampaignSaveData.cs` — 纯 `[Serializable]` DTO 定义，不执行文件 IO 或游戏逻辑。`CampaignSaveData` 聚合检查点、保存时间、种子与 RNG 内部状态、累计用时、资源、牌组与升级、伙伴、`ActivePartnerIds`（按站位排列的伙伴 ID）、`PlayerPosition`（从 1 起算的旅人位置）、遗物、建筑、事件标记、区域级一次性标记、地图拓扑/路径和本局记录；`SaveCheckpointKind` 仅有 Map / NodeEntry / Camp 三种安全恢复语义。
 - `CampaignResourceSaveData.PlayerMissingHp` 为旅人有效生命上限与当前生命之差。伙伴记录 `CurrentHp`。`CampaignFlagSaveData` 保存 `UsedCampAction`、`SharpenPending` 和 `EquipPending`，从营地继续时保留已消耗的机会及下一战准备。
 - `CampaignSaveService.cs` — 存档基础设施边界：路径固定在 `Application.persistentDataPath`，外层 `SaveEnvelope` 包含结构版本与 SHA-256；写入先落临时文件，再替换主档并保留备份；读取顺序为主档→备份，备份成功时恢复主档；`CampaignSaveValidator` 在修改运行时状态前检查关键字段、范围、静态目录 ID、队伍、牌组、地图连通性与检查点一致性。文件损坏、字段缺失或版本不支持只返回明确错误，不钳制或猜测修复。
-- 当前写入版本 4，支持读取版本 1 至 4。版本 1 通过完整性校验后由 `MigrateVersionOneHealth` 在内存中换算旅人（45 → 36）和阿德里安（42 → 30）的生命。新旧上限都扣除疾病影响，按剩余生命比例向上取整，阵亡者保持 0。换算后再执行完整数据校验，版本 2 及以上不重复换算。
+- 当前写入版本 5，支持读取版本 1 至 5。版本 1 通过完整性校验后由 `MigrateVersionOneHealth` 在内存中换算旅人（45 → 36）和阿德里安（42 → 30）的生命。新旧上限都扣除疾病影响，按剩余生命比例向上取整，阵亡者保持 0。换算后再执行完整数据校验，版本 2 及以上不重复换算。
 - 版本 3 起保存 `CampaignFlagSaveData.JungleEliteDefeated`。版本 1、2 先按旧容量校验装备，再按当前解锁进度和原顺序截取装备列表。超额遗物仍在收藏，旧档未记录的密林精英进度不推断。
 - 版本 4 起保存 `PartnerSaveData.RecruitmentDeclines`，负数视为无效。版本 1 至 3 仅保留去重的 `EventFlags`，按 `PartnerDef.RecruitEventId` 匹配已完成事件，未招募的对应伙伴按放弃一次恢复，其他伙伴为 0。
+- A3-27.1 在版本 5 中新增 `RegionMapSaveData.LayerCount`。版本 1 至 4 按四层校验。版本 5 根据实际层数选择旧版构成或当前配置，逐层核对节点类型及数量（包括同层重复的普通战斗）、相邻层连线和已走路径。旧图再次存盘仍保留四层与原有连线。只有生成下一区域或开始新局时才使用新配置。遗物保底解锁尚未接入。
 - 安全点语义：新游戏地图、移动完成后的节点入口、事件完成、营地入口/操作、奖励全部完成并返回地图后写盘。NodeEntry 保存发生在随机抽取节点内容之前，因此战斗/事件/奖励中退出不会保存半结算状态，继续时会恢复 RNG 并从同一节点内容开头重启；Camp 检查点在入口效果结算后覆盖 NodeEntry，避免区域首次效果重复触发。
 - 明确不持久化：战斗单位副本、手牌/抽牌堆/弃牌堆/消耗区、回合/能量/护甲/流血/敌人意图、事件待选项、待领奖励和 UI 实例。它们要么由 NodeEntry 重新创建，要么必须在升级为下一安全点前完整清理。
 - `CampaignSaveTests.cs` — EditMode 用例：队伍站位与旧存档兼容、全状态与 RNG 往返、三类节点入口恢复、事件/营地/奖励自动存档、战斗中拒绝覆盖、主档回退、双档损坏、缺字段、版本 1 生命换算、营地准备、战后生命及结算删档；测试通过可注入目录隔离真实玩家存档。
@@ -91,12 +92,19 @@ aiEditMode: inherit
 - `EnemyIntentTests.cs` — 覆盖意图抽取与执行、默认目标、草原五种敌人的生命与伤害预告、密林首领生命及八种防御意图。
 - `EncounterConfig.cs` — 9 组遭遇表（草原普通×2/精英/首领，密林普通×3/精英/首领，含标签/区域/类型）；`RunSession._testEncounterIndex` 翻页选择。
 
-## 区域地图（A2-17 / A2-23）
-- `RegionMap.cs` — 区域节点地图：`RegionMapNode`（Id/Layer/Type/EnemyPoolIds/EventPoolIds/NextIndexes）+ 静态管理器 `RegionMap`：`Generate(region, rng)` 支持草原与密林（配置表 §9：L1 战斗/事件/营地、L2 战斗/事件/精英、L3 战斗/事件/营地、L4 首领；草原敌人池 EN01/02/04+EN03+EN05 事件 E01-E10，密林 EN06/07/09+EN08+EN10 事件 E11-E20；层内随机、连通性保证：上下层出入度≥1、第三层全连首领、无回退）、`TryMoveTo`（下一层/相连/未访问三查）、`ReachableNext`（UI 高亮）、`Clear`、`Region`（当前区域）；A3-25 的 `CaptureSaveData`/`RestoreSaveData` 直接保存并恢复节点顺序、内容池、连接、当前位置、访问集合和路径，不依赖重新生成地图。
+## 区域地图（A3-27.1，2026-12-24 用户验证通过）
+- `JourneyRules.json` 的 `MapLayers` 定义两区共用的候选节点。数组长度决定层数，每行的 `Nodes` 保留重复项。新图每区 6 层、16 个候选节点，逐层构成见 [MVP 配置表 §9](mvp-configuration-tables.md#9-两区域地图配置)。草原普通敌人池 EN01/02/04、精英 EN03、首领 EN05、事件 E01–E10。密林普通敌人池 EN06/07/09、精英 EN08、首领 EN10、事件 E11–E20。
+- `RegionMap.Generate` 用同一个 `GameRandom` 洗牌和决定相邻列斜线方向。起点连接第一层所有节点，非首领层等宽且同列相连，相邻两列之间每次只加一条斜线。第五层全部通往首领。三列中只有两个精英节点，至少有一列可绕过全部精英。生成时拒绝非法类型、非末层首领、列数不符或精英总数达到列数的配置。
+- `TryMoveTo` 检查下一层、连线与访问记录。`ReachableNext` 提供可选节点。`CaptureSaveData` 和 `RestoreSaveData` 保存并恢复层数、节点顺序、内容池、连接、当前位置、访问集合和路径。读档不重新生成地图，也不消耗地图随机数。
+- `RegionMapNode.EncounterSeed` 和 `RegionMapNodeSaveData.EncounterSeed` 保存每个节点的遭遇种子。生成地图后，`AssignEncounterSeeds` 复制随机状态，按节点顺序生成正整数。旧档缺失字段按 0 处理，只给当前层之后的节点补种子。旧档当前入口仍使用存档中的战役随机状态，负数种子拒绝读入。
+- `RunSession.ScoutEncounter` 与节点结算共用 `ResolveNodeEnemy`、`ResolveNodeEvent`。预览不推进战役随机数。下一步会计入粮食不足、移动风险和已待触发的危机，普通战斗、精英和事件可能被伏击取代。营地不显示遭遇，首领照常显示。第二层沿当前可达路线按当前招募权重预估，前一步结算后重新计算。
+- `RegionMapTests` 对草原和密林分别用种子 1–100 遍历路线，核对逐层构成、无死路、精英可选和同种子复现。`CampaignSaveTests` 覆盖旧草原原路续玩、转入新密林以及层数、构成、连线损坏时拒绝恢复。
 
-## 地图界面 Prefab（2026-09-14 全屏适配）
-- `Assets/Prefabs/MapPage.prefab` / `MapPageView.cs` — Canvas 直属全屏页面（根节点 stretch，基准 `1920×1080`）：横向内容按 `8/7` 缩放；`HeaderPanel` 贴顶，`RoutePanel` 高 823 本地单位并贴底。顶部绑定区域标题、层数进度、四资源、风险提示、队伍、牌组、遗物、`HelpButton` 与 `ReturnToMenuButton`；页面不保存地图规则状态。
-- `MapPageView.RowY` 根据 `NodeLayer.rect.height` 动态计算起点与第 1-4 层的五条纵向行，统一更新节点、连接线、Guide 与 GuideLabel；当前安全边距为 56 本地单位，避免起点/首领节点和焦点描边被上下边界裁切。横向坐标仍按同层节点数计算，地图拓扑与移动规则不变。
+## 地图界面 Prefab（A3-27.1）
+- `MapPageView.FitPanels` 按可用宽高等比缩放 `MapPage.prefab` 的顶栏与路线区。顶栏显示当前层、总层数、剩余层数、资源和风险。上阵诺克斯或装备旅人罗盘时，选中节点显示后续路线，取消恢复进度。
+- `RunSession.ScoutRange` 按存活且上阵的 P03 和已装备的 R01 各增加一层。`MapPageView.RefreshScouting` 在地图刷新、选择和取消时更新节点。全图保留类型与图标，已侦察节点在层数位置显示遭遇名。选中路线后将第二层预览限制在该路线，标为「预计遭遇」，仍不可点击。确认编队或换装后刷新地图。
+- `RowY` 根据 `RegionMap.LayerCount` 和节点区高度排列起点与各层，节点、路线、辅助线和层级标签共用纵坐标。上下预留半个节点高度和 12 个本地单位的描边空间。新图显示七行，旧图显示五行。多余的辅助线和标签隐藏后可复用。
+- `MapPageTests` 覆盖全图边界与文字、默认焦点、两层侦察、选中路线过滤与取消恢复、鼠标二次点击入营、第五层路径高亮与键盘提交进入密林首领战。
 - `Assets/Prefabs/MapNode.prefab` / `MapNodeView.cs` — 单个地图节点模板与视觉状态组件：未来/可达/当前/已访问四态，节点类型徽标、层数和状态文字；只有可达节点可交互，首次点击进入选中态，第二次点击通过回调交给 `GameUi.OnMapNodeClicked` 执行领域移动，`Esc` 可取消首次选择。
 - `GameUi.RefreshMapPage` — `GameUi` 与地图 View 的适配层：传入 `RegionMap.Nodes/Path/VisitedIndexes/ReachableNext`、当前资源与风险文本；旧 `MapNodes` 纵向按钮生成逻辑已删除，地图规则仍全部归 `RegionMap`/`RunSession`。
 
@@ -123,7 +131,7 @@ aiEditMode: inherit
 - `InventoryTests.cs`、`BossRewardTests.cs` 使用独立临时存档和引导键，覆盖双栏独立筛选与排序、满栏单张交换、出战下限、锁定槽保护、全部卸下后翻页、跨页取消与确认、永久删牌扣费、营地服务、战斗只读和事件与奖励上下文。`OpenRelics_MissingEditorReference_RestoresOverlayAndShowsSavedRelics` 模拟编辑器引用丢失，验证读档后两件遗物均可见且牌组仍可打开。
 
 ## 遗物系统（A2-22）
-- `RelicCatalog.cs` — 8 件遗物静态目录（配置表 §7）：`RelicDef`（Id/DisplayName/EffectText/BossOnly）；R01 旅人罗盘（选中节点时汇总后续路线，和上阵的 P03 不叠加）/R02 铁锅（每区域首次进营地粮 +4）/R03 琥珀护符（每场战斗开始全队 +3 护甲）/R04 医师药箱（每区域可在营地移除疾病或疲劳一次）/R05 商队印记（每区域首次事件财富 +5）/R06 狼牙坠饰（每场首次普通伤害 +3）/R07 指挥旗（每场首张战术卡 -1 费）/R08 不熄灯（BossOnly，首领战开始 +2 士气）。
+- `RelicCatalog.cs` — 8 件遗物静态目录（配置表 §7）：`RelicDef`（Id/DisplayName/EffectText/BossOnly）；R01 旅人罗盘（装备后侦察一层，和上阵的 P03 叠加为两层）/R02 铁锅（每区域首次进营地粮 +4）/R03 琥珀护符（每场战斗开始全队 +3 护甲）/R04 医师药箱（每区域可在营地移除疾病或疲劳一次）/R05 商队印记（每区域首次事件财富 +5）/R06 狼牙坠饰（每场首次普通伤害 +3）/R07 指挥旗（每场首张战术卡 -1 费）/R08 不熄灯（BossOnly，首领战开始 +2 士气）。
 - 触发接入：`RunSession.Relics`（持有记录，**跨测试入口保留**、新游戏 `StartNewGame` 清零）+ `AddRelic`/`HasRelic`（持有）和 `IsEquipped`（实际生效）。新获得的遗物有空槽时自动装备，无槽时只收藏，重复转财富，换装保留区域标记；R02 在 `EnterCampNode`（与 B01 同时触发时共 +7 粮食）、R04 `RelicClinicAvailable`/`RelicClinic`（区域级一次）、R05 在 `ApplyEventOptionEffects`（与 B05 市集叠加，事件财富首次 +10）；`CombatManager.ApplyCombatStartRelics`（R03 全队护甲、R08 首领战士气）+ 战斗级标记 `RelicWolfUsedThisCombat`/`RelicFlagUsedThisCombat`（End 重置）；`CombatResolver` R06（首伤 +3，`RelicWolfBonus` 常量）+ R07（首张战术卡 C25-C32 减 1 费）+ `IsTacticalCard`；`Init` 内 `CurrentEncounterType` 先于战斗开始应用（R08 判断首领战）。
 - 奖励接入：`RewardResolver.GenerateRelicOptions`（精英 2 / 首领 3，已持有不重复）；`BattleView.ShowRewardPage` 将遗物实例化到 `RewardPage/Content/RelicSection/RelicOptions`，`RelicReward.prefab` 负责横向金色槽视觉，点击后调用 `ClaimRelic` 加入持有。
 - `RelicTests.cs` — 26 个 EditMode 用例：目录/每件触发时点与一次性/叠加（R02+B01、R05+B05）/奖励生成与领取/战斗级标记重置/Reset 保留+新局清零。

@@ -37,39 +37,85 @@ namespace OneJourney.Tests.EditMode
         // ---- 生成与结构（配置表 §9）----
 
         [Test]
-        public void Generate_AllFixedSeeds_HasFourLayersWithExpectedCounts()
+        public void Generate_InvalidLayerConfig_ClearsIncompleteMap()
         {
-            foreach (int seed in FixedSeeds)
+            var second = JourneyRules.Current.MapLayers[1];
+            var original = second.Nodes;
+            try
             {
-                GenerateMap(seed);
-                Assert.AreEqual(RegionMap.LayerCount, 4, "种子 " + seed);
-                Assert.AreEqual(10, RegionMap.Nodes.Count, "种子 " + seed + " 节点总数");
-
-                // 每层节点数：1/2/3 层各 3 个，第 4 层 1 个
-                for (int layer = 1; layer <= 3; layer++)
+                foreach (var invalid in new[]
                 {
-                    int count = CountLayer(layer);
-                    Assert.AreEqual(3, count, "种子 " + seed + " 第 " + layer + " 层节点数");
+                    new[] { "Combat", "Combat" },
+                    new[] { "Combat", "Unknown", "Event" },
+                    new[] { "Combat", "Boss", "Event" },
+                    new[] { "Combat", "Elite", "Event" }
+                })
+                {
+                    second.Nodes = invalid;
+                    Assert.IsFalse(RegionMap.Generate(ContentRegion.Plains, new GameRandom(71)));
+                    Assert.IsFalse(RegionMap.IsGenerated);
+                    Assert.IsEmpty(RegionMap.Nodes);
+                    Assert.AreEqual(0, RegionMap.LayerCount);
                 }
-                Assert.AreEqual(1, CountLayer(4), "种子 " + seed + " 第 4 层节点数");
+            }
+            finally
+            {
+                second.Nodes = original;
             }
         }
 
-        [Test]
-        public void Generate_AllFixedSeeds_LayerCompositionMatchesConfig()
-        {
-            foreach (int seed in FixedSeeds)
-            {
-                GenerateMap(seed);
 
-                // 第 1 层：普通战斗、事件、营地各 1
+        [TestCase(ContentRegion.Plains)]
+        [TestCase(ContentRegion.Jungle)]
+        public void Generate_HundredSeeds_HasSixLayersAndOptionalElites(ContentRegion region)
+        {
+            for (int seed = 1; seed <= 100; seed++)
+            {
+                string context = region + " 种子 " + seed;
+                Assert.IsTrue(RegionMap.Generate(region, new GameRandom(seed)), context);
+                Assert.AreEqual(6, RegionMap.LayerCount, context);
+                Assert.AreEqual(16, RegionMap.Nodes.Count, context);
                 AssertComposition(seed, 1, NodeType.Combat, NodeType.Event, NodeType.Camp);
-                // 第 2 层：普通战斗、事件、精英各 1
-                AssertComposition(seed, 2, NodeType.Combat, NodeType.Event, NodeType.Elite);
-                // 第 3 层：普通战斗、事件、营地各 1
-                AssertComposition(seed, 3, NodeType.Combat, NodeType.Event, NodeType.Camp);
-                // 第 4 层：首领 1
-                AssertComposition(seed, 4, NodeType.Boss);
+                AssertComposition(seed, 2, NodeType.Combat, NodeType.Combat, NodeType.Event);
+                AssertComposition(seed, 3, NodeType.Combat, NodeType.Event, NodeType.Elite);
+                AssertComposition(seed, 4, NodeType.Combat, NodeType.Event, NodeType.Camp);
+                AssertComposition(seed, 5, NodeType.Event, NodeType.Elite, NodeType.Camp);
+                AssertComposition(seed, 6, NodeType.Boss);
+
+                var reached = new HashSet<int>();
+                bool bypass = false;
+                bool earlyElite = false;
+                foreach (int first in RegionMap.ReachableNext())
+                    Visit(first, false, false);
+
+                Assert.AreEqual(16, reached.Count, context);
+                Assert.IsTrue(bypass, context + " 缺少绕过全部精英的路线");
+                Assert.IsTrue(earlyElite, context + " 缺少经过第 3 层精英的路线");
+                var snapshot = SnapshotMap();
+                Assert.IsTrue(RegionMap.Generate(region, new GameRandom(seed)));
+                CollectionAssert.AreEqual(snapshot, SnapshotMap(), context);
+
+                void Visit(int index, bool foughtElite, bool foughtEarlyElite)
+                {
+                    var node = RegionMap.Nodes[index];
+                    reached.Add(index);
+                    if (node.Type == NodeType.Boss)
+                    {
+                        Assert.IsEmpty(node.NextIndexes, context);
+                        bypass |= !foughtElite;
+                        earlyElite |= foughtEarlyElite;
+                        return;
+                    }
+
+                    Assert.IsNotEmpty(node.NextIndexes, context);
+                    CollectionAssert.AllItemsAreUnique(node.NextIndexes, context);
+                    bool elite = node.Type == NodeType.Elite;
+                    foreach (int next in node.NextIndexes)
+                    {
+                        Assert.AreEqual(node.Layer + 1, RegionMap.Nodes[next].Layer, context);
+                        Visit(next, foughtElite || elite, foughtEarlyElite || (elite && node.Layer == 3));
+                    }
+                }
             }
         }
 
@@ -136,7 +182,7 @@ namespace OneJourney.Tests.EditMode
         }
 
         [Test]
-        public void Generate_AllFixedSeeds_ThirdLayerAllConnectToBoss()
+        public void Generate_AllFixedSeeds_FifthLayerAllConnectToBoss()
         {
             foreach (int seed in FixedSeeds)
             {
@@ -150,9 +196,9 @@ namespace OneJourney.Tests.EditMode
 
                 for (int i = 0; i < RegionMap.Nodes.Count; i++)
                 {
-                    if (RegionMap.Nodes[i].Layer != 3) continue;
+                    if (RegionMap.Nodes[i].Layer != 5) continue;
                     Assert.IsTrue(RegionMap.Nodes[i].NextIndexes.Contains(bossIndex),
-                        "种子 " + seed + " 第 3 层节点 " + RegionMap.Nodes[i].Id + " 未连接首领");
+                        "种子 " + seed + " 第 5 层节点 " + RegionMap.Nodes[i].Id + " 未连接首领");
                 }
             }
         }
@@ -290,16 +336,6 @@ namespace OneJourney.Tests.EditMode
             }
         }
 
-        private static int CountLayer(int layer)
-        {
-            int count = 0;
-            foreach (var node in RegionMap.Nodes)
-            {
-                if (node.Layer == layer) count++;
-            }
-            return count;
-        }
-
         private static void AssertComposition(int seed, int layer, params NodeType[] expected)
         {
             var types = new List<NodeType>();
@@ -307,11 +343,7 @@ namespace OneJourney.Tests.EditMode
             {
                 if (node.Layer == layer) types.Add(node.Type);
             }
-            Assert.AreEqual(expected.Length, types.Count, "种子 " + seed + " 第 " + layer + " 层类型数");
-            foreach (var t in expected)
-            {
-                Assert.IsTrue(types.Contains(t), "种子 " + seed + " 第 " + layer + " 层缺少 " + t);
-            }
+            CollectionAssert.AreEquivalent(expected, types, "种子 " + seed + " 第 " + layer + " 层构成");
         }
 
         /// <summary>从起点（连接第 1 层全部）出发 BFS，判断首领是否可达。</summary>

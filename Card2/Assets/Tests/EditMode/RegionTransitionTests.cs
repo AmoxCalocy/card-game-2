@@ -31,23 +31,6 @@ namespace OneJourney.Tests.EditMode
         // ---- 密林地图生成（配置表 §9）----
 
         [Test]
-        public void Jungle_Generate_AllSeeds_FourLayersCorrectComposition()
-        {
-            foreach (int seed in FixedSeeds)
-            {
-                RegionMap.Clear();
-                Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(seed)), "种子 " + seed);
-                Assert.AreEqual(ContentRegion.Jungle, RegionMap.Region);
-                Assert.AreEqual(10, RegionMap.Nodes.Count, "种子 " + seed + " 节点总数");
-
-                AssertComposition(seed, 1, NodeType.Combat, NodeType.Event, NodeType.Camp);
-                AssertComposition(seed, 2, NodeType.Combat, NodeType.Event, NodeType.Elite);
-                AssertComposition(seed, 3, NodeType.Combat, NodeType.Event, NodeType.Camp);
-                AssertComposition(seed, 4, NodeType.Boss);
-            }
-        }
-
-        [Test]
         public void Jungle_Generate_AllSeeds_EnemyAndEventPoolsMatchConfig()
         {
             foreach (int seed in FixedSeeds)
@@ -107,9 +90,9 @@ namespace OneJourney.Tests.EditMode
         [Test]
         public void EliteNode_Start_EliteType()
         {
-            // 走到第 2 层精英节点
-            MoveToFirstLayerNode(NodeType.Combat);
-            var elite = MoveToLayerNode(2, NodeType.Elite);
+            MoveCostTests.MoveBeforeThirdLayerElite();
+            var elite = MoveToLayerNode(3, NodeType.Elite);
+            Assert.IsNotNull(elite);
 
             Assert.IsTrue(RunSession.StartNodeCombat(elite), "进入精英战斗");
             Assert.AreEqual(EncounterConfig.EncounterType.Elite, CombatManager.CurrentEncounterType);
@@ -200,21 +183,6 @@ namespace OneJourney.Tests.EditMode
 
         // ---- 辅助 ----
 
-        private static void AssertComposition(int seed, int layer, params NodeType[] expected)
-        {
-            var types = new System.Collections.Generic.HashSet<NodeType>();
-            foreach (var n in RegionMap.Nodes)
-            {
-                if (n.Layer == layer) types.Add(n.Type);
-            }
-
-            Assert.AreEqual(expected.Length, types.Count, "种子 " + seed + " 第 " + layer + " 层类型数");
-            foreach (var t in expected)
-            {
-                Assert.IsTrue(types.Contains(t), "种子 " + seed + " 第 " + layer + " 层缺 " + t);
-            }
-        }
-
         private static bool IsJungleEnemyId(string id)
         {
             return id == "EN06" || id == "EN07" || id == "EN08" || id == "EN09" || id == "EN10";
@@ -299,7 +267,7 @@ namespace OneJourney.Tests.EditMode
 
         private static RegionMapNode WalkToBossNode()
         {
-            while (RegionMap.CurrentLayer < 3)
+            while (RegionMap.CurrentLayer < RegionMap.LayerCount - 1)
             {
                 RunSession.TryMoveToNode(RegionMap.ReachableNext()[0]);
             }

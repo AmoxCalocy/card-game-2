@@ -1,4 +1,12 @@
 {
+    "MapLayers": [
+        {"Nodes":["Combat","Event","Camp"]},
+        {"Nodes":["Combat","Combat","Event"]},
+        {"Nodes":["Combat","Event","Elite"]},
+        {"Nodes":["Combat","Event","Camp"]},
+        {"Nodes":["Event","Elite","Camp"]},
+        {"Nodes":["Boss"]}
+    ],
     "ActiveLimit": 15,
     "ReserveLimit": 15,
     "CopyLimit": 3,
