@@ -53,7 +53,7 @@ aiEditMode: inherit
 - 当前写入版本 5，支持读取版本 1 至 5。版本 1 通过完整性校验后由 `MigrateVersionOneHealth` 在内存中换算旅人（45 → 36）和阿德里安（42 → 30）的生命。新旧上限都扣除疾病影响，按剩余生命比例向上取整，阵亡者保持 0。换算后再执行完整数据校验，版本 2 及以上不重复换算。
 - 版本 3 起保存 `CampaignFlagSaveData.JungleEliteDefeated`。版本 1、2 先按旧容量校验装备，再按当前解锁进度和原顺序截取装备列表。超额遗物仍在收藏，旧档未记录的密林精英进度不推断。
 - 版本 4 起保存 `PartnerSaveData.RecruitmentDeclines`，负数视为无效。版本 1 至 3 仅保留去重的 `EventFlags`，按 `PartnerDef.RecruitEventId` 匹配已完成事件，未招募的对应伙伴按放弃一次恢复，其他伙伴为 0。
-- A3-27.1 在版本 5 中新增 `RegionMapSaveData.LayerCount`。版本 1 至 4 按四层校验。版本 5 根据实际层数选择旧版构成或当前配置，逐层核对节点类型及数量（包括同层重复的普通战斗）、相邻层连线和已走路径。旧图再次存盘仍保留四层与原有连线。只有生成下一区域或开始新局时才使用新配置。遗物保底解锁尚未接入。
+- A3-27.1 在版本 5 中新增 `RegionMapSaveData.LayerCount`。版本 1 至 4 按四层校验。版本 5 根据实际层数选择旧版构成或当前配置，逐层核对节点类型及数量（包括同层重复的普通战斗）、相邻层连线和已走路径。旧图再次存盘仍保留四层与原有连线。只有生成下一区域或开始新局时才使用新配置。A3-27.2 沿用版本 5，在 `CampaignFlagSaveData` 中将 `SecondRelicSlotUnlocked` 和 `JungleEliteDefeated` 分开保存。旧档保留精英胜利带来的槽位。缺少解锁标记又已完成保底层的存档在继续游戏时补开并保存。Map 检查点计入当前层，NodeEntry 和 Camp 只计入上一层。
 - 安全点语义：新游戏地图、移动完成后的节点入口、事件完成、营地入口/操作、奖励全部完成并返回地图后写盘。NodeEntry 保存发生在随机抽取节点内容之前，因此战斗/事件/奖励中退出不会保存半结算状态，继续时会恢复 RNG 并从同一节点内容开头重启；Camp 检查点在入口效果结算后覆盖 NodeEntry，避免区域首次效果重复触发。
 - 明确不持久化：战斗单位副本、手牌/抽牌堆/弃牌堆/消耗区、回合/能量/护甲/流血/敌人意图、事件待选项、待领奖励和 UI 实例。它们要么由 NodeEntry 重新创建，要么必须在升级为下一安全点前完整清理。
 - `CampaignSaveTests.cs` — EditMode 用例：队伍站位与旧存档兼容、全状态与 RNG 往返、三类节点入口恢复、事件/营地/奖励自动存档、战斗中拒绝覆盖、主档回退、双档损坏、缺字段、版本 1 生命换算、营地准备、战后生命及结算删档；测试通过可注入目录隔离真实玩家存档。
@@ -123,8 +123,11 @@ aiEditMode: inherit
 - `GameUi.OpenInventory` 首次打开面板时检查 `_inventoryPrefab`。若导入新资源后已打开的场景仍缺少引用，仅在 Unity 编辑器内通过 `AssetDatabase.LoadAssetAtPath` 从 `Assets/Prefabs/InventoryOverlay.prefab` 重新取得并缓存 `InventoryView`。正式版依赖 `SampleScene` 的序列化绑定。引用仍为空时记录明确错误并停止实例化。
 - `DeckPanelView.cs` 从 `RunSession.CampaignDeck` 读取持有列表，逐张扣除出战草稿中的副本来重建备用栏。两栏各 3 列 × 5 行，独立排序和筛选。`DeckCardTile.cs` 保留副本在原列表中的索引，拖动或点选交换时只处理目标副本。中间箭头可在容量和出战下限允许时移动单张。排序和筛选不改变抽牌顺序。
 - 牌组详情用 `CardCatalog.ForCampaign` 展示费用、类别、稀有度和效果，标明初始与升级状态，分别统计同名卡的出战和备用张数。面板显示出战均费，战斗中额外显示手牌、抽牌堆、弃牌堆和耗尽区数量。
-- `RunSession.SlotsFor` 根据 `GrasslandBossDefeated` 和 `JungleEliteDefeated` 读取 `InitialSlots`、`PlainsBossSlots`、`JungleEliteSlots`，依次开放 0、1、2 槽。`CombatManager` 在草原首领、密林精英节点获胜后、领奖前解锁。危机伏击和事件战斗不计入。开槽不会自动填入之前收藏的遗物。
-- `RelicPanelView.cs` 固定展示 3 个位置，按 `RunSession.RelicSlots` 标记可用槽位。第二槽提示击败密林精英解锁，第三槽暂未开放。收藏栏从 `RunSession.Relics` 排除草稿中已装备的遗物，每页 3 列 × 2 行，可切换未装备、探索和战斗筛选。`RelicTile.cs` 处理选择与拖放，支持装备、换位、替换和卸下。卸下后后续装备前移，收藏栏定位到刚卸下的遗物。
+- A3-27.2 于 2026-12-24 通过用户验收。`RunSession.SlotsFor` 根据 `GrasslandBossDefeated` 和 `SecondRelicSlotUnlocked` 读取 `InitialSlots`、`PlainsBossSlots`、`JungleEliteSlots`，依次开放 0、1、2 槽。草原首领胜利后先开放管理与第 1 槽，再领奖。开槽不会自动填入之前收藏的遗物。
+- `JourneyRules.json` 的 `JungleEarlySlotLayer` 和 `JungleGuaranteedSlotLayer` 分别为 3 和 4。旧四层密林使用第 2、3 层。`CombatManager` 在密林精英节点胜利后调用 `MarkJungleEliteDefeated`，仅在提前解锁层于领奖前开槽。危机伏击和事件战斗不算精英胜利。
+- `RunSession.ReturnFromNode` 在事件结算、战斗奖励处理完成或 `LeaveCamp` 离营并成功返回地图后检查保底进度，再保存地图。第 4 层触发事件战斗或伏击同样在返回地图后达成保底。仅进入营地或使用免费行动不算完成。提前解锁后经过保底层、再击败第 5 层精英均不会重复开槽。
+- 首次解锁写入 `RunRecord` 与结算记录。`BattleView` 在奖励页提示提前解锁，`GameUi` 在地图顶栏提示进度解锁。一次性提示不写入存档。`CampaignSaveTests` 覆盖不同节点、读档和防重复，`BossRewardTests`、`InventoryTests` 与 `MapPageTests` 检查领奖、锁定文案和离营提示。
+- `RelicPanelView.cs` 固定展示 3 个位置，按 `RunSession.RelicSlots` 标记可用槽位。第二槽按地图层数提示精英提前解锁与完成指定层解锁两种条件，第三槽暂未开放。收藏栏从 `RunSession.Relics` 排除草稿中已装备的遗物，每页 3 列 × 2 行，可切换未装备、探索和战斗筛选。`RelicTile.cs` 处理选择与拖放，支持装备、换位、替换和卸下。卸下后后续装备前移，收藏栏定位到刚卸下的遗物。
 - 遗物详情对照草稿和已确认装备显示待确认状态。效果来自 `RelicCatalog`，区域次数读取 `RunSession` 的铁锅、医师药箱和商队印记状态，战斗触发记录读取 `CombatManager` 的狼牙坠饰和指挥旗状态。换装不重置区域次数。
 - 两页没有待确认的改动时，营地可按原条件使用永久删牌、铁匠铺升级或医师药箱治疗。药箱仅在移除疾病或疲劳成功后扣除机会并写入营地存档。
 - 临时图集 `Assets/Art/UI/DeckArtPlaceholder.png` 与 `RelicPlaceholder.png` 按 Sprite 切片使用。在预制体上按 ID 替换 `DeckPanelView._art` 的缩略图和插画、`RelicPanelView._art` 的图标、底座和详情图。`RelicArtwork.cs` 负责图像边缘渐隐。

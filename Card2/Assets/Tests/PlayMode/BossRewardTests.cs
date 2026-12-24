@@ -109,6 +109,9 @@ namespace OneJourney.Tests.PlayMode
             Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(24680)));
             yield return WinEliteFromCheckpoint();
             Assert.AreEqual(2, RunSession.RelicSlots);
+            var summary = GameObject.Find("HeaderPanel/ResourceSummary").GetComponent<TMP_Text>();
+            StringAssert.Contains("已解锁第 2 个遗物槽", summary.text);
+            Assert.IsFalse(summary.isTextOverflowing);
             Options("RewardRelic_")[0].onClick.Invoke();
             yield return null;
             yield return null;
@@ -182,6 +185,7 @@ namespace OneJourney.Tests.PlayMode
             yield return null;
             Assert.AreEqual(GameState.Reward, RunSession.CurrentState);
             Assert.AreEqual(1, RunSession.RelicSlots);
+            StringAssert.Contains("已解锁遗物管理和第 1 槽", GameObject.Find("HeaderPanel/ResourceSummary").GetComponent<TMP_Text>().text);
             Assert.IsNotNull(GameObject.Find("HeaderPanel/RelicsButton"));
             FormationTests.Click("HeaderPanel/FormationButton");
             yield return null;

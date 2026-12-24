@@ -279,6 +279,7 @@ namespace OneJourney.Core
             if (hud != null) hud.SetAsLastSibling();
 
             if (_rewardTitleText != null) _rewardTitleText.text = "战斗胜利";
+            _rewardStatusText = RunSession.TakeRelicUnlockNotice() ?? _rewardStatusText;
             if (_rewardDetailText != null)
             {
                 string rewardLine = string.IsNullOrEmpty(RunSession.LastCombatRewardText)

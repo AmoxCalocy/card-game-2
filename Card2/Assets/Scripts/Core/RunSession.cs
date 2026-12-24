@@ -92,13 +92,32 @@ namespace OneJourney.Core
         private static readonly List<string> Equipped = new List<string>();
         public static IReadOnlyList<string> EquippedRelics => Equipped;
         public static bool RelicManagementUnlocked => RelicSlots > 0;
-        public static int RelicSlots => SlotsFor(GrasslandBossDefeated, JungleEliteDefeated);
+        public static bool SecondRelicSlotUnlocked { get; private set; }
+        public static int RelicSlots => SlotsFor(GrasslandBossDefeated, SecondRelicSlotUnlocked);
+        private static string _relicUnlockNotice;
 
-        internal static int SlotsFor(bool plainsBoss, bool jungleElite)
+        internal static string TakeRelicUnlockNotice()
+        {
+            string notice = _relicUnlockNotice;
+            _relicUnlockNotice = null;
+            return notice;
+        }
+
+        internal static string SecondSlotHint
+        {
+            get
+            {
+                var rules = JourneyRules.Current;
+                int layers = RegionMap.LayerCount;
+                return $"击败密林第 {rules.EarlySlotLayer(layers)} 层精英提前解锁，\n或完成密林第 {rules.GuaranteedSlotLayer(layers)} 层解锁";
+            }
+        }
+
+        internal static int SlotsFor(bool plainsBoss, bool secondSlot)
         {
             var rules = JourneyRules.Current;
             if (!plainsBoss) return rules.InitialSlots;
-            return jungleElite ? rules.JungleEliteSlots : rules.PlainsBossSlots;
+            return secondSlot ? rules.JungleEliteSlots : rules.PlainsBossSlots;
         }
 
         public static bool IsEquipped(string id) => RelicManagementUnlocked && HasRelic(id) && Equipped.Contains(id);
@@ -174,9 +193,11 @@ namespace OneJourney.Core
             MarkSessionStart();
             RunRecord.Clear();
             RecordsList.Clear();
+            _relicUnlockNotice = null;
             InitCampaignResources();
             PartnerRoster.Clear();
             JungleEliteDefeated = false;
+            SecondRelicSlotUnlocked = false;
             GrasslandBossDefeated = false; // 新局首领击败标记清零（测试入口间保留的进度在新局不继承）
             Equipped.Clear();
             Relics.Clear(); // 新局遗物清零（测试入口间保留的遗物在新局不继承）
@@ -214,6 +235,7 @@ namespace OneJourney.Core
             MarkSessionStart();
             RunRecord.Clear();
             RecordsList.Clear();
+            _relicUnlockNotice = null;
             InitCampaignResources();
             if (page == GameState.Map || page == GameState.Camp) PartnerRoster.Clear();
             RecordResolution("测试入口", "直接进入" + DisplayName(page), "随机种子 " + Seed);
@@ -358,6 +380,7 @@ namespace OneJourney.Core
             GameFlow.Reset();
             RunRecord.Clear();
             RecordsList.Clear();
+            _relicUnlockNotice = null;
             PartnerRoster.Clear();
             RewardResolver.Clear();
             RegionMap.Clear();
@@ -912,6 +935,8 @@ namespace OneJourney.Core
             if (!value)
             {
                 JungleEliteDefeated = false;
+                SecondRelicSlotUnlocked = false;
+                _relicUnlockNotice = null;
                 Equipped.Clear();
             }
         }
@@ -921,14 +946,55 @@ namespace OneJourney.Core
         {
             if (GrasslandBossDefeated) return;
             GrasslandBossDefeated = true;
+            _relicUnlockNotice = "已解锁遗物管理和第 1 槽";
+            RunRecord.Log(RecordCategory.General, "击败草原首领，" + _relicUnlockNotice);
             RecordResolution("旅途", "击败草原首领", "已解锁城镇建筑、遗物管理和第一个遗物槽位");
         }
 
         internal static void MarkJungleEliteDefeated()
         {
-            if (!GrasslandBossDefeated || JungleEliteDefeated) return;
+            if (!GrasslandBossDefeated || RegionMap.Region != ContentRegion.Jungle ||
+                RegionMap.CurrentNodeIndex < 0 || RegionMap.Nodes[RegionMap.CurrentNodeIndex].Type != NodeType.Elite)
+                return;
             JungleEliteDefeated = true;
-            RecordResolution("旅途", "击败密林精英", "已解锁第二个遗物槽位");
+            if (RegionMap.CurrentLayer == JourneyRules.Current.EarlySlotLayer(RegionMap.LayerCount))
+                UnlockSecondSlot($"击败密林第 {RegionMap.CurrentLayer} 层精英");
+        }
+
+        private static void UnlockSecondSlot(string reason)
+        {
+            if (SecondRelicSlotUnlocked) return;
+            SecondRelicSlotUnlocked = true;
+            _relicUnlockNotice = "已解锁第 2 个遗物槽";
+            RunRecord.Log(RecordCategory.General, reason + "，" + _relicUnlockNotice);
+            RecordResolution("旅途", reason, _relicUnlockNotice);
+        }
+
+        private static bool CheckSlotProgress(SaveCheckpointKind checkpoint)
+        {
+            if (SecondRelicSlotUnlocked || !GrasslandBossDefeated || RegionMap.Region != ContentRegion.Jungle)
+                return false;
+            // 节点入口和营地内的安全点只证明上一层已完成。
+            int completed = RegionMap.CurrentLayer - (checkpoint == SaveCheckpointKind.Map ? 0 : 1);
+            int required = JourneyRules.Current.GuaranteedSlotLayer(RegionMap.LayerCount);
+            if (completed < required) return false;
+            UnlockSecondSlot($"完成密林第 {required} 层");
+            return true;
+        }
+
+        private static bool ReturnFromNode(string reason)
+        {
+            if (!GameFlow.TryTransition(GameState.Map, reason)) return false;
+            CheckSlotProgress(SaveCheckpointKind.Map);
+            return true;
+        }
+
+        public static bool LeaveCamp()
+        {
+            if (CurrentState != GameState.Camp || !RegionMap.IsGenerated ||
+                !ReturnFromNode("离开营地，返回地图")) return false;
+            SaveMapCheckpoint(out _);
+            return true;
         }
 
         /// <summary>建造前置校验：返回禁用原因；可建造时返回 null。</summary>
@@ -1380,7 +1446,7 @@ namespace OneJourney.Core
             RunRecord.Log(RecordCategory.EventChoice, "事件 " + evtName + " 结算完成");
             if (RegionMap.IsGenerated)
             {
-                GameFlow.TryTransition(GameState.Map, "事件结算完成，返回地图");
+                ReturnFromNode("事件结算完成，返回地图");
             }
         }
 
@@ -1841,6 +1907,10 @@ namespace OneJourney.Core
                 return false;
             }
 
+            // 旧档已经过保底层时补开一次，并在重新进入未完成的节点前保存。
+            if (CheckSlotProgress(checkpoint))
+                CampaignSaveService.TryAutosave(checkpoint, out _);
+
             if (checkpoint == SaveCheckpointKind.NodeEntry && !ResumeLoadedNode(out string resumeIssue))
             {
                 message = "存档已读取，但节点恢复失败：" + resumeIssue;
@@ -1917,7 +1987,7 @@ namespace OneJourney.Core
             }
 
             CombatManager.End();
-            if (!GameFlow.TryTransition(GameState.Map, "奖励完成，返回地图"))
+            if (!ReturnFromNode("奖励完成，返回地图"))
             {
                 message = "状态机拒绝返回地图";
                 return false;
@@ -2030,6 +2100,7 @@ namespace OneJourney.Core
                 {
                     GrasslandBossDefeated = GrasslandBossDefeated,
                     JungleEliteDefeated = JungleEliteDefeated,
+                    SecondRelicSlotUnlocked = SecondRelicSlotUnlocked,
                     UsedCampAction = UsedCampAction,
                     SharpenPending = SharpenPending,
                     EquipPending = EquipPending,
@@ -2071,6 +2142,7 @@ namespace OneJourney.Core
             PartnerRoster.RestoreSaveData(data.Partners, data.ActivePartnerIds, data.PlayerPosition);
             GrasslandBossDefeated = data.Flags.GrasslandBossDefeated;
             JungleEliteDefeated = data.Flags.JungleEliteDefeated;
+            SecondRelicSlotUnlocked = data.Flags.SecondRelicSlotUnlocked || JungleEliteDefeated;
             Relics.AddRange(data.RelicIds);
             if (data.HasLoadout)
             {
@@ -2117,6 +2189,7 @@ namespace OneJourney.Core
             GameFlow.Reset();
             RunRecord.Clear();
             RecordsList.Clear();
+            _relicUnlockNotice = null;
             PartnerRoster.Clear();
             RewardResolver.Clear();
             RegionMap.Clear();
@@ -2144,6 +2217,7 @@ namespace OneJourney.Core
             BuiltBuildings.Clear();
             EventFlags.Clear();
             JungleEliteDefeated = false;
+            SecondRelicSlotUnlocked = false;
             GrasslandBossDefeated = false;
             _campBonusUsedThisRegion = false;
             _eventWealthBonusUsedThisRegion = false;

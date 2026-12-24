@@ -233,9 +233,11 @@ namespace OneJourney.Core
             root.Find("Base").gameObject.SetActive(!locked && !pedestal.enabled);
             pedestal.color = selected ? Color.white : new Color32(221, 221, 221, 255);
             ImageAt(root, "Icon").enabled = id != null && !pedestal.enabled;
-            string lockText = index == 1 ? "击败密林精英解锁" : "暂未开放";
+            string lockText = index == 1 ? RunSession.SecondSlotHint : "暂未开放";
+            var nameLabel = root.Find("Name").GetComponent<TMP_Text>();
+            nameLabel.fontSizeMin = locked && index == 1 ? 15f : 18.9f;
             Label(root, "Name", locked ? lockText : id == null ? "空槽" : RelicCatalog.Find(id).DisplayName);
-            root.Find("Name").GetComponent<TMP_Text>().color = selected
+            nameLabel.color = selected
                 ? new Color32(255, 218, 122, 255) : new Color32(255, 241, 208, 255);
         }
 

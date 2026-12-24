@@ -423,22 +423,30 @@ namespace OneJourney.Core
             if (data.Flags == null) return Fail("战役标记缺失", out issue);
             if (data.Flags.JungleEliteDefeated && (!data.Flags.GrasslandBossDefeated || legacySlots))
                 return Fail("密林精英解锁标记无效", out issue);
+            if (!ValidateMap(data.Map, out issue)) return false;
+            var checkpoint = (SaveCheckpointKind)data.Checkpoint;
+            if (data.Flags.SecondRelicSlotUnlocked)
+            {
+                int completed = data.Map.Path.Count - (checkpoint == SaveCheckpointKind.Map ? 0 : 1);
+                if (legacySlots || !data.Flags.GrasslandBossDefeated || data.Map.Region != (int)ContentRegion.Jungle ||
+                    (!data.Flags.JungleEliteDefeated && completed < JourneyRules.Current.GuaranteedSlotLayer(data.Map.LayerCount)))
+                    return Fail("第二遗物槽与密林进度不符", out issue);
+            }
             if (data.HasLoadout)
             {
                 issue = CampaignDeck.ValidateActive(data.Deck.Cards, data.ActiveCards);
                 if (issue != null) return false;
                 if (!ValidateIds(data.EquippedRelicIds, "装备遗物", data.RelicIds.Contains, out issue)) return false;
                 bool defeated = data.Flags.GrasslandBossDefeated;
-                int capacity = legacySlots ? (defeated ? 3 : 2) : RunSession.SlotsFor(defeated, data.Flags.JungleEliteDefeated);
+                int capacity = legacySlots ? (defeated ? 3 : 2) : RunSession.SlotsFor(defeated,
+                    data.Flags.JungleEliteDefeated || data.Flags.SecondRelicSlotUnlocked);
                 if (data.EquippedRelicIds.Count > capacity)
                     return Fail("遗物装备超过槽位数量", out issue);
             }
             if (!Enum.IsDefined(typeof(CampAction), data.Flags.UsedCampAction))
                 return Fail("营地行动标记无效", out issue);
-            if (!ValidateMap(data.Map, out issue)) return false;
             if (!ValidateRunRecords(data.RunRecords, out issue)) return false;
 
-            var checkpoint = (SaveCheckpointKind)data.Checkpoint;
             if (checkpoint == SaveCheckpointKind.NodeEntry && data.Map.CurrentNodeIndex < 0)
                 return Fail("节点入口检查点缺少当前位置", out issue);
             if (checkpoint == SaveCheckpointKind.Camp)

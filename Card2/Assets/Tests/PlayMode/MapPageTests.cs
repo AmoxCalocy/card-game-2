@@ -115,6 +115,49 @@ namespace OneJourney.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator LeaveCamp_JungleFourthLayer_ShowsUnlockOnMapOnce()
+        {
+            RunSession.StartNewGame(71);
+            RunSession.MarkGrasslandBossDefeated();
+            Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(71)));
+            RunSession.SetWealthForTest(GameStartParameters.MaxWealth);
+            RunSession.SetReputationForTest(GameStartParameters.MaxReputation);
+            RunSession.SetMaterialsForTest(GameStartParameters.MaxBuildingMaterials);
+            int camp = Enumerable.Range(9, 3).First(i => RegionMap.Nodes[i].Type == NodeType.Camp);
+            for (int i = camp - 9; i < camp; i += 3)
+                Assert.IsTrue(RegionMap.TryMoveTo(i, out _));
+            RunSession.TryMoveToNode(camp);
+            RunSession.Reset();
+            FormationTests.Click("Button_继续游戏");
+            yield return null;
+            Assert.AreEqual(GameState.Camp, RunSession.CurrentState);
+            Assert.AreEqual(1, RunSession.RelicSlots);
+            RunSession.UseCampAction(CampAction.Sharpen);
+            var leave = GameObject.Find("CampDynamic_Facility_离开营地");
+            leave.GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+            yield return null;
+            var resources = GameObject.Find("HeaderPanel/Resources").GetComponent<TMP_Text>();
+            StringAssert.Contains("已解锁第 2 个遗物槽", resources.text);
+            StringAssert.Contains("已打磨", resources.text);
+            Assert.IsFalse(resources.isTextOverflowing);
+            Assert.IsFalse(resources.isTextTruncated);
+            Assert.AreEqual(2, RunSession.RelicSlots);
+            FormationTests.Click("HeaderPanel/RelicsButton");
+            yield return null;
+            Assert.AreEqual("空槽", GameObject.Find("Slots/Slot2/Name").GetComponent<TMP_Text>().text);
+            FormationTests.Click("Panel/Close");
+            yield return null;
+            RunSession.Reset();
+            yield return SceneManager.LoadSceneAsync("SampleScene");
+            yield return null;
+            FormationTests.Click("Button_继续游戏");
+            yield return null;
+            resources = GameObject.Find("HeaderPanel/Resources").GetComponent<TMP_Text>();
+            StringAssert.DoesNotContain("已解锁", resources.text);
+            Assert.AreEqual(2, RunSession.RelicSlots);
+        }
+
+        [UnityTest]
         public IEnumerator Continue_JungleFifthLayer_HighlightsPathAndSubmitsBoss()
         {
             RunSession.StartNewGame(71);

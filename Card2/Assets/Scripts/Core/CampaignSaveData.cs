@@ -75,6 +75,7 @@ namespace OneJourney.Core
     {
         public bool GrasslandBossDefeated;
         public bool JungleEliteDefeated;
+        public bool SecondRelicSlotUnlocked;
         public CampAction UsedCampAction;
         public bool SharpenPending;
         public bool EquipPending;

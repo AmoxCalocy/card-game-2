@@ -439,7 +439,7 @@ namespace OneJourney.Tests.PlayMode
             Click("DeckPanel/RelicTab");
             yield return null;
             Assert.AreEqual("琥珀护符", Label("Slots/Slot1/Name"));
-            Assert.AreEqual("击败密林精英解锁", Label("Slots/Slot2/Name"));
+            Assert.AreEqual("击败密林第 3 层精英提前解锁，\n或完成密林第 4 层解锁", Label("Slots/Slot2/Name"));
             Assert.AreEqual("暂未开放", Label("Slots/Slot3/Name"));
             Click("Detail/Remove");
             yield return null;

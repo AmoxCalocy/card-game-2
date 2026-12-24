@@ -892,6 +892,7 @@ namespace OneJourney.Tests.EditMode
             Assert.AreEqual(GameState.Reward, RunSession.CurrentState);
             int expected = ambush ? 1 : 2;
             Assert.AreEqual(expected, RunSession.RelicSlots);
+            Assert.AreEqual(ambush ? 0 : 1, SecondSlotRecords());
             RunSession.AddRelic("R06");
             RunSession.AddRelic("R04");
             Assert.AreEqual(expected, RunSession.EquippedRelics.Count);
@@ -915,6 +916,184 @@ namespace OneJourney.Tests.EditMode
             Assert.AreEqual(0, RunSession.RelicSlots);
             RunSession.MarkGrasslandBossDefeated();
             Assert.AreEqual(1, RunSession.RelicSlots);
+        }
+
+        private static int SecondSlotRecords()
+        {
+            int count = 0;
+            foreach (var entry in RunRecord.Entries)
+                if (entry.Detail.Contains("已解锁第 2 个遗物槽")) count++;
+            return count;
+        }
+
+        private static void WinAndFinishRewards(int slotsBeforeReturn)
+        {
+            foreach (var enemy in CombatManager.EnemyTeam) enemy.TakeTrueDamage(enemy.CurrentHp);
+            CombatManager.CheckEndCondition();
+            Assert.AreEqual(GameState.Reward, RunSession.CurrentState);
+            Assert.AreEqual(slotsBeforeReturn, RunSession.RelicSlots);
+            Assert.IsFalse(RunSession.CompleteRewardAndReturnToMap(out _));
+            Assert.AreEqual(slotsBeforeReturn, RunSession.RelicSlots);
+            RewardResolver.SkipReward();
+            Assert.IsTrue(RunSession.CompleteRewardAndReturnToMap(out var issue), issue);
+        }
+
+        [TestCase(NodeType.Combat, false, false)]
+        [TestCase(NodeType.Event, false, false)]
+        [TestCase(NodeType.Camp, false, false)]
+        [TestCase(NodeType.Event, true, false)]
+        [TestCase(NodeType.Event, false, true)]
+        public void TryContinue_FourthLayer_UnlocksOnlyAfterReturningToMap(NodeType type, bool eventBattle, bool ambush)
+        {
+            RunSession.MarkGrasslandBossDefeated();
+            RunSession.AddRelic("R03");
+            RunSession.AddRelic("R04");
+            Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(24680)));
+            int target = 9;
+            while (RegionMap.Nodes[target].Type != type) target++;
+            for (int i = target - 9; i < target; i += 3)
+                Assert.IsTrue(RegionMap.TryMoveTo(i, out _));
+            if (type == NodeType.Event) RegionMap.Nodes[target].EventPoolIds = new[] { "E13" };
+            if (ambush) RunSession.SetRiskForTest(GameStartParameters.RiskThreshold - 1);
+            RunSession.TryMoveToNode(target);
+            Assert.AreEqual(1, RunSession.RelicSlots);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out var issue), issue);
+            Assert.AreEqual(1, RunSession.RelicSlots);
+            Assert.AreEqual(0, SecondSlotRecords());
+
+            if (type == NodeType.Camp)
+            {
+                RunSession.UseCampAction(CampAction.Gather);
+                RunSession.Reset();
+                Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+                Assert.AreEqual(GameState.Camp, RunSession.CurrentState);
+                Assert.AreEqual(CampAction.Gather, RunSession.UsedCampAction);
+                Assert.AreEqual(1, RunSession.RelicSlots);
+                Assert.IsTrue(RunSession.LeaveCamp());
+                Assert.IsFalse(RunSession.LeaveCamp());
+            }
+            else
+            {
+                if (type == NodeType.Event && !ambush)
+                    RunSession.ChooseEventOption(eventBattle ? 2 : 1);
+                if (ambush || eventBattle || type == NodeType.Combat)
+                    WinAndFinishRewards(1);
+            }
+
+            Assert.AreEqual(GameState.Map, RunSession.CurrentState);
+            Assert.AreEqual(2, RunSession.RelicSlots);
+            Assert.IsFalse(RunSession.JungleEliteDefeated);
+            Assert.AreEqual(1, SecondSlotRecords());
+            CollectionAssert.AreEqual(new[] { "R03" }, RunSession.EquippedRelics);
+            Assert.IsTrue(RunSession.TryApplyLoadout(RunSession.CampaignDeck.Active, new[] { "R03", "R04" }, out issue), issue);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.AreEqual(2, RunSession.RelicSlots);
+            Assert.AreEqual(2, RunSession.EquippedRelics.Count);
+            Assert.AreEqual(1, SecondSlotRecords());
+            Assert.IsFalse(RunSession.JungleEliteDefeated);
+        }
+
+        [Test]
+        public void CompleteRewardAndReturnToMap_EarlyUnlockThenFourthLayer_KeepsOneUnlockRecord()
+        {
+            RunSession.MarkGrasslandBossDefeated();
+            Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(24680)));
+            MoveCostTests.MoveBeforeThirdLayerElite();
+            int elite = FindReachable(NodeType.Elite);
+            RunSession.TryMoveToNode(elite);
+            Assert.IsTrue(RunSession.StartNodeCombat(RegionMap.Nodes[elite]));
+            WinAndFinishRewards(2);
+            Assert.AreEqual(1, SecondSlotRecords());
+            int fourth = RegionMap.ReachableNext()[0];
+            var node = RegionMap.Nodes[fourth];
+            if (node.Type == NodeType.Event) node.EventPoolIds = new[] { "E13" };
+            RunSession.SetRiskForTest(0);
+            RunSession.TryMoveToNode(fourth);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out var issue), issue);
+            if (node.Type == NodeType.Event) RunSession.ChooseEventOption(1);
+            else if (node.Type == NodeType.Camp) Assert.IsTrue(RunSession.LeaveCamp());
+            else WinAndFinishRewards(2);
+            Assert.AreEqual(GameState.Map, RunSession.CurrentState);
+            Assert.AreEqual(1, SecondSlotRecords());
+            Assert.IsTrue(RunSession.JungleEliteDefeated);
+            Assert.AreEqual(2, RunSession.RelicSlots);
+        }
+
+        [Test]
+        public void TryContinue_SecondSlotWithoutProgress_RejectsBeforeRestore()
+        {
+            string path = CampaignSaveService.PrimaryPath;
+            var envelope = UnityEngine.JsonUtility.FromJson<LegacyEnvelope>(File.ReadAllText(path));
+            var data = UnityEngine.JsonUtility.FromJson<CampaignSaveData>(envelope.Payload);
+            data.Map.Region = (int)ContentRegion.Jungle;
+            data.Flags.GrasslandBossDefeated = true;
+            data.Flags.SecondRelicSlotUnlocked = true;
+            WriteTestSave(path, envelope, data);
+            RunSession.Reset();
+            Assert.IsFalse(RunSession.TryContinue(out var issue));
+            StringAssert.Contains("第二遗物槽", issue);
+            Assert.IsFalse(RegionMap.IsGenerated);
+        }
+
+        [Test]
+        public void CompleteRewardAndReturnToMap_FifthLayerElite_DoesNotRepeatGuaranteedUnlock()
+        {
+            RunSession.MarkGrasslandBossDefeated();
+            Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(71)));
+            int elite = 12;
+            while (RegionMap.Nodes[elite].Type != NodeType.Elite) elite++;
+            for (int i = elite - 12; i < elite; i += 3)
+                Assert.IsTrue(RegionMap.TryMoveTo(i, out _));
+            // 模拟已完成第 4 层、缺少进度解锁标记的 A3-27.1 存档。
+            Assert.IsTrue(RunSession.SaveMapCheckpoint(out var issue), issue);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.AreEqual(2, RunSession.RelicSlots);
+            Assert.AreEqual(1, SecondSlotRecords());
+            RunSession.TryMoveToNode(elite);
+            Assert.IsTrue(RunSession.StartNodeCombat(RegionMap.Nodes[elite]));
+            WinAndFinishRewards(2);
+            Assert.IsTrue(RunSession.JungleEliteDefeated);
+            Assert.AreEqual(1, SecondSlotRecords());
+        }
+
+        [TestCase(SaveCheckpointKind.Map, false)]
+        [TestCase(SaveCheckpointKind.NodeEntry, false)]
+        [TestCase(SaveCheckpointKind.Map, true)]
+        public void TryContinue_FourLayerJungle_RespectsCompletedLayersAndExistingUnlock(SaveCheckpointKind checkpoint, bool eliteWon)
+        {
+            RunSession.MarkGrasslandBossDefeated();
+            Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(71)));
+            Assert.IsTrue(RunSession.SaveMapCheckpoint(out var issue), issue);
+            string path = CampaignSaveService.PrimaryPath;
+            var envelope = UnityEngine.JsonUtility.FromJson<LegacyEnvelope>(File.ReadAllText(path));
+            var data = UnityEngine.JsonUtility.FromJson<CampaignSaveData>(envelope.Payload);
+            envelope.SchemaVersion = 4;
+            data.Flags.JungleEliteDefeated = eliteWon;
+            data.Checkpoint = (int)checkpoint;
+            int column = data.Map.Nodes.FindIndex(n => n.Layer == 4 && n.Type == (int)NodeType.Combat) % 3;
+            data.Map.Path.AddRange(new[] { column, column + 3, column + 6 });
+            data.Map.VisitedIndexes.AddRange(data.Map.Path);
+            data.Map.CurrentNodeIndex = column + 6;
+            WriteTestSave(path, envelope, data);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.AreEqual(4, RegionMap.LayerCount);
+            if (checkpoint == SaveCheckpointKind.NodeEntry)
+            {
+                Assert.AreEqual(1, RunSession.RelicSlots);
+                WinAndFinishRewards(1);
+            }
+            Assert.AreEqual(2, RunSession.RelicSlots);
+            Assert.AreEqual(eliteWon, RunSession.JungleEliteDefeated);
+            Assert.AreEqual(eliteWon ? 0 : 1, SecondSlotRecords());
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.AreEqual(2, RunSession.RelicSlots);
+            Assert.AreEqual(eliteWon ? 0 : 1, SecondSlotRecords());
         }
 
         [Test]

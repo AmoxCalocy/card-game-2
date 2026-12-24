@@ -499,7 +499,7 @@ namespace OneJourney.Core
                     break;
                 case GameState.Camp:
                     _campMode = CampPageMode.None;
-                    ShowCampPage(message);
+                    ShowCampPage(RunSession.TakeRelicUnlockNotice() ?? message);
                     break;
                 default:
                     ShowPage("地图（继续游戏）", BuildMapDescription() + "\n" + message);
@@ -767,6 +767,7 @@ namespace OneJourney.Core
             _mapPageView.gameObject.SetActive(showMap);
             if (!showMap) return;
 
+            string unlock = RunSession.TakeRelicUnlockNotice();
             _mapPageView.SetMap(
                 RegionMap.Region,
                 RegionMap.Nodes,
@@ -774,9 +775,10 @@ namespace OneJourney.Core
                 RegionMap.CurrentNodeIndex,
                 RegionMap.VisitedIndexes,
                 RegionMap.ReachableNext(),
-                BuildResourceLine() + $"   旅人 {RunSession.PlayerHp}/{RunSession.PlayerMaxHp}"
+                BuildResourceLine(compact: unlock != null) + $"   旅人 {RunSession.PlayerHp}/{RunSession.PlayerMaxHp}"
                     + (RunSession.SharpenPending ? " · 已打磨" : "")
-                    + (RunSession.EquipPending ? " · 已整备" : ""),
+                    + (RunSession.EquipPending ? " · 已整备" : "")
+                    + (unlock == null ? "" : $"   <color=#FFDC75>{unlock}</color>"),
                 BuildMapRiskHint(),
                 OnMapNodeClicked);
             ApplyAccessibilityScope();
@@ -829,12 +831,13 @@ namespace OneJourney.Core
         }
 
         /// <summary>四资源显示行（含上限），地图/事件页共用。</summary>
-        private static string BuildResourceLine()
+        private static string BuildResourceLine(bool compact = false)
         {
-            return "资源：粮食 " + RunSession.Food + "/" + GameStartParameters.MaxFood
-                + " / 财富 " + RunSession.Wealth + "/" + GameStartParameters.MaxWealth
-                + " / 声望 " + RunSession.Reputation + "/" + GameStartParameters.MaxReputation
-                + " / 建材 " + RunSession.Materials + "/" + GameStartParameters.MaxBuildingMaterials;
+            string separator = compact ? "  " : " / ";
+            return (compact ? "" : "资源：") + $"粮食 {RunSession.Food}/{GameStartParameters.MaxFood}"
+                + separator + $"财富 {RunSession.Wealth}/{GameStartParameters.MaxWealth}"
+                + separator + $"声望 {RunSession.Reputation}/{GameStartParameters.MaxReputation}"
+                + separator + $"建材 {RunSession.Materials}/{GameStartParameters.MaxBuildingMaterials}";
         }
 
         // === 营地页（A2-21）===
@@ -1224,9 +1227,7 @@ namespace OneJourney.Core
         {
             if (RegionMap.IsGenerated)
             {
-                if (GameFlow.TryTransition(GameState.Map, "离开营地，返回地图"))
-                    RunSession.SaveMapCheckpoint(out _);
-                ShowPage("地图", BuildMapDescription());
+                if (RunSession.LeaveCamp()) ShowPage("地图", BuildMapDescription());
             }
             else
             {

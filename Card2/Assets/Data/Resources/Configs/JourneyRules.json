@@ -13,6 +13,8 @@
     "InitialSlots": 0,
     "PlainsBossSlots": 1,
     "JungleEliteSlots": 2,
+    "JungleEarlySlotLayer": 3,
+    "JungleGuaranteedSlotLayer": 4,
     "EventWeight": 10000,
     "DeclinedRecruitmentWeightPercent": 50,
     "DuplicateWealth": 10,

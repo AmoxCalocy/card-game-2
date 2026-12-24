@@ -23,6 +23,13 @@ namespace OneJourney.Core
         public int InitialSlots;
         public int PlainsBossSlots;
         public int JungleEliteSlots;
+        public int JungleEarlySlotLayer;
+        public int JungleGuaranteedSlotLayer;
+
+        // 旧四层密林只有第二层有精英，第三层结束后即将进入首领战。
+        public int EarlySlotLayer(int layers) => layers == 4 ? 2 : JungleEarlySlotLayer;
+        public int GuaranteedSlotLayer(int layers) => layers == 4 ? 3 : JungleGuaranteedSlotLayer;
+
         public int EventWeight;
         public int DeclinedRecruitmentWeightPercent;
         public int DuplicateWealth;
