@@ -70,7 +70,7 @@ namespace OneJourney.Core
             new TutorialEntry(
                 TutorialTopic.Food,
                 "粮食与移动消耗",
-                "草原每次移动消耗 1 粮食，密林每次移动消耗 2 粮食。",
+                $"开局有 {GameStartParameters.StartFood} 粮食。草原每步消耗 {GameStartParameters.GrasslandMoveFoodCost}，密林每步消耗 {GameStartParameters.ForestMoveFoodCost}。",
                 "粮食不足不会阻止移动，但粮食会归零，主角增加 1 层疲劳，区域风险额外增加 2。移动前可在地图顶部查看当前粮食和风险。",
                 HelpSection.Resources),
             new TutorialEntry(
@@ -128,7 +128,7 @@ namespace OneJourney.Core
             new HelpSectionEntry(
                 HelpSection.Resources,
                 "资源与风险",
-                "粮食\n用于地图移动：草原消耗 1，密林消耗 2。不足时仍可前进，但主角增加疲劳且风险额外上升。\n\n财富\n用于事件支付、治疗和建筑。\n\n声望\n用于高阶建筑与部分事件条件。\n\n建材\n主要用于建设营地与城镇建筑。\n\n风险\n区域风险范围为 0–10。移动会提高风险，营地会降低风险；达到阈值会触发危机伏击并回落到 5。"),
+                $"粮食\n开局 {GameStartParameters.StartFood}，上限 {GameStartParameters.MaxFood}。草原每步消耗 {GameStartParameters.GrasslandMoveFoodCost}，密林每步消耗 {GameStartParameters.ForestMoveFoodCost}。不足时仍可前进，主角疲劳 +{GameStartParameters.StarvationFatigueGain}，风险额外 +{GameStartParameters.StarvationRiskGain}。\n\n财富\n用于事件支付、治疗和建筑。\n\n声望\n用于高阶建筑与部分事件条件。\n\n建材\n主要用于建设营地与城镇建筑。\n\n风险\n移动时风险达到 {GameStartParameters.RiskThreshold} 会回落到 {GameStartParameters.RiskAfterCrisis}，危机伏击取代普通战斗、精英或事件。营地降低 {GameStartParameters.CampRiskReduction} 点风险，保留待触发的伏击。首领战优先，取消伏击。"),
             new HelpSectionEntry(
                 HelpSection.Icons,
                 "图标与页面标记",

@@ -146,11 +146,47 @@ namespace OneJourney.Tests.EditMode
                 RunSession.TryMoveToNode(reachable[0]);
             }
             Assert.AreEqual(foodBefore - 6, RunSession.Food, "草原 6 层共消耗 6 粮食");
-            Assert.AreEqual(0, RunSession.PlayerFatigue, "初始 14 粮食足够全程，无惩罚");
+            Assert.AreEqual(0, RunSession.PlayerFatigue, "初始粮食足够走完草原");
             int expectedRisk = 6;
             foreach (int index in RegionMap.Path)
                 if (RegionMap.Nodes[index].Type == NodeType.Elite) expectedRisk++;
             Assert.AreEqual(expectedRisk, RunSession.Risk);
+        }
+
+        [Test]
+        public void Move_TwelveStepsWithoutSupplies_OnlyFinalStepCausesFatigue()
+        {
+            // 只结算移动，排除战斗奖励、事件与营地补给。
+            foreach (var region in new[] { ContentRegion.Plains, ContentRegion.Jungle })
+            {
+                Assert.IsTrue(RegionMap.Generate(region, new GameRandom(71)));
+                RunSession.SetRiskForTest(0);
+                for (int layer = 1; layer <= 6; layer++)
+                {
+                    RunSession.TryMoveToNode(RegionMap.ReachableNext()[0]);
+                    int cost = region == ContentRegion.Plains ? layer : 6 + 2 * layer;
+                    Assert.AreEqual(System.Math.Max(0, 16 - cost), RunSession.Food);
+                    Assert.AreEqual(cost == 18 ? 1 : 0, RunSession.PlayerFatigue);
+                }
+            }
+        }
+
+        [TestCase(8, 2, 10, false)]
+        [TestCase(9, 2, 11, false)]
+        [TestCase(10, 2, 5, true)]
+        [TestCase(8, 1, 5, true)]
+        [TestCase(11, 0, 5, true)]
+        public void Move_JungleRiskBoundary_CombinesHungerAndMovementOnce(int risk, int food, int after, bool ambush)
+        {
+            Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(42)));
+            RunSession.SetFoodForTest(food);
+            RunSession.SetRiskForTest(risk);
+            int combat = RegionMap.ReachableNext().Find(i => RegionMap.Nodes[i].Type == NodeType.Combat);
+            RunSession.TryMoveToNode(combat);
+            Assert.AreEqual(0, RunSession.Food);
+            Assert.AreEqual(food < 2 ? 1 : 0, RunSession.PlayerFatigue);
+            Assert.AreEqual(after, RunSession.Risk);
+            Assert.AreEqual(ambush, RunSession.AmbushPending);
         }
 
         [Test]

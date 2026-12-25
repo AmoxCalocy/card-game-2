@@ -22,7 +22,9 @@ namespace OneJourney.Tests.EditMode
             Assert.AreEqual(7, GameStartParameters.MaxHandSize);
             Assert.AreEqual(10, GameStartParameters.MinDeckSize);
             Assert.AreEqual(30, GameStartParameters.MaxDeckSize);
-            Assert.AreEqual(14, GameStartParameters.StartFood);
+            Assert.AreEqual(16, GameStartParameters.StartFood);
+            Assert.AreEqual(12, GameStartParameters.RiskThreshold);
+            Assert.AreEqual(5, GameStartParameters.RiskAfterCrisis);
             Assert.AreEqual(30, GameStartParameters.StartWealth);
             Assert.AreEqual(0, GameStartParameters.StartReputation);
             Assert.AreEqual(0, GameStartParameters.StartBuildingMaterials);

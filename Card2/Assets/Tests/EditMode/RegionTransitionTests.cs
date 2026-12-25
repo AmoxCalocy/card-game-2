@@ -103,7 +103,7 @@ namespace OneJourney.Tests.EditMode
         [Test]
         public void Ambush_TriggersOnPending_EliteRewards()
         {
-            // 风险推到阈值：移动到战斗节点时风险 +1 达 10 → AmbushPending（草原伏击 EN01+EN02）
+            // 风险差 1 点达到阈值，进入草原战斗节点触发 EN01 + EN02。
             RegionMap.Clear();
             RegionMap.Generate(ContentRegion.Plains, new GameRandom(5));
             RunSession.SetRiskForTest(GameStartParameters.RiskThreshold - 1);
@@ -124,6 +124,61 @@ namespace OneJourney.Tests.EditMode
             CombatManager.CheckEndCondition();
             Assert.AreEqual(CombatPhase.Victory, CombatManager.Phase);
             Assert.AreEqual(0 + 2, RunSession.Materials, "精英建材 +2");
+        }
+
+        [TestCase(ContentRegion.Plains, 11, "EN05")]
+        [TestCase(ContentRegion.Jungle, 10, "EN10")]
+        public void Move_BossAtRiskThreshold_OnlyStartsBoss(ContentRegion region, int risk, string enemyId)
+        {
+            Assert.IsTrue(RegionMap.Generate(region, new GameRandom(71)));
+            for (int row = 1; row < RegionMap.LayerCount; row++)
+                Assert.IsTrue(RegionMap.TryMoveTo(RegionMap.ReachableNext()[0], out _));
+            RunSession.SetRiskForTest(risk);
+            int index = RegionMap.ReachableNext()[0];
+            string move = RunSession.TryMoveToNode(index);
+            StringAssert.Contains("首领战优先", move);
+            Assert.AreEqual(5, RunSession.Risk);
+            Assert.IsFalse(RunSession.AmbushPending);
+            Assert.IsTrue(RunSession.StartNodeCombat(RegionMap.Nodes[index]));
+            Assert.AreEqual(EncounterConfig.EncounterType.Boss, CombatManager.CurrentEncounterType);
+            Assert.AreEqual(1, CombatManager.EnemyTeam.Count);
+            Assert.AreEqual(enemyId, CombatManager.EnemyTeam[0].Id);
+        }
+
+        [TestCase(3)]
+        [TestCase(5)]
+        public void JungleElite_BelowThreshold_GrantsWealthAndOneRelic(int layer)
+        {
+            RunSession.MarkGrasslandBossDefeated();
+            Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(71)));
+            int elite = 0;
+            while (elite < RegionMap.Nodes.Count && (RegionMap.Nodes[elite].Layer != layer ||
+                RegionMap.Nodes[elite].Type != NodeType.Elite)) elite++;
+            Assert.Less(elite, RegionMap.Nodes.Count);
+            for (int i = elite % 3; i < elite; i += 3)
+                Assert.IsTrue(RegionMap.TryMoveTo(i, out _));
+
+            RunSession.SetRiskForTest(8);
+            int wealth = RunSession.Wealth;
+            RunSession.TryMoveToNode(elite);
+            Assert.AreEqual(11, RunSession.Risk);
+            Assert.IsTrue(RunSession.StartNodeCombat(RegionMap.Nodes[elite]));
+            Assert.AreEqual(1, CombatManager.EnemyTeam.Count);
+            CombatManager.EnemyTeam[0].TakeTrueDamage(100);
+            CombatManager.CheckEndCondition();
+            Assert.AreEqual(wealth + 10, RunSession.Wealth);
+            int relicCount = 0;
+            int choice = -1;
+            for (int i = 0; i < RewardResolver.PendingOptions.Count; i++)
+            {
+                if (RewardResolver.PendingOptions[i].RelicId == null) continue;
+                relicCount++;
+                choice = i;
+            }
+            Assert.AreEqual(2, relicCount);
+            Assert.IsNotNull(RewardResolver.ClaimRelic(choice));
+            Assert.IsNull(RewardResolver.ClaimRelic(choice));
+            Assert.AreEqual(1, RunSession.Relics.Count);
         }
 
         // ---- 区域切换：草原首领胜利 → 密林（保留战役状态）----

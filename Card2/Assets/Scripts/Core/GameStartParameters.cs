@@ -17,7 +17,7 @@ namespace OneJourney.Core
         public const int MaxDeckSize = 30;
 
         // 起始资源（配置表 §2.4）
-        public const int StartFood = 14;
+        public const int StartFood = 16;
         public const int StartWealth = 30;
         public const int StartReputation = 0;
         public const int StartBuildingMaterials = 0;
@@ -35,7 +35,7 @@ namespace OneJourney.Core
         public const int StarvationRiskGain = 2; // 粮食不足时风险 +2
 
         // 风险（配置表 §2.4）
-        public const int RiskThreshold = 10;
+        public const int RiskThreshold = 12;
         public const int RiskAfterCrisis = 5;
         public const int GrasslandMoveRisk = 1; // 草原每次移动风险 +1
         public const int ForestMoveRisk = 2; // 密林每次移动风险 +2

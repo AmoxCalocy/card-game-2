@@ -11,7 +11,7 @@ namespace OneJourney.Tests.EditMode
         {
             RunSession.Reset();
             RunSession.Relics.Clear(); // 遗物跨测试入口保留，战斗奖励测试间需隔离
-            RunSession.EnterTestPage(GameState.Combat); // 起始：粮 14 / 财 30 / 建材 0（测试入口初始化资源）
+            RunSession.EnterTestPage(GameState.Combat);
             ContentRegistry.Clear();
         }
 
@@ -48,7 +48,7 @@ namespace OneJourney.Tests.EditMode
             RunSession.ApplyCombatRewards();
 
             Assert.AreEqual(30 + 10, RunSession.Wealth, "精英财富 +10");
-            Assert.AreEqual(14 + 3, RunSession.Food, "精英粮食 +3");
+            Assert.AreEqual(GameStartParameters.StartFood + 3, RunSession.Food, "精英粮食 +3");
             Assert.AreEqual(0 + 2, RunSession.Materials, "精英建材 +2");
         }
 
@@ -59,7 +59,7 @@ namespace OneJourney.Tests.EditMode
             RunSession.ApplyCombatRewards();
 
             Assert.AreEqual(30 + 20, RunSession.Wealth, "首领（草原）财富 +20");
-            Assert.AreEqual(14 + 5, RunSession.Food, "首领（草原）粮食 +5");
+            Assert.AreEqual(GameStartParameters.StartFood + 5, RunSession.Food, "首领（草原）粮食 +5");
             Assert.AreEqual(0 + 3, RunSession.Materials, "首领（草原）建材 +3");
         }
 

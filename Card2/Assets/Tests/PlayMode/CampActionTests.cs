@@ -58,13 +58,13 @@ namespace OneJourney.Tests.PlayMode
             Click("CampDynamic_Facility_搜集物资");
             Click("ConfirmButton");
             yield return null;
-            Assert.AreEqual(16, RunSession.Food);
+            Assert.AreEqual(18, RunSession.Food);
             Assert.AreEqual(2, RunSession.Materials);
             Assert.IsFalse(ButtonNamed("CampDynamic_Facility_整备装备").IsInteractable());
             Click("CampDynamic_Facility_储粮帐篷");
             Click("ConfirmButton");
             yield return null;
-            Assert.AreEqual(19, RunSession.Food);
+            Assert.AreEqual(21, RunSession.Food);
             Assert.AreEqual(0, RunSession.Materials);
             Click("CampDynamic_Facility_离开营地");
             yield return null;

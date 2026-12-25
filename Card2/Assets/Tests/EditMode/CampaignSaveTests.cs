@@ -483,8 +483,8 @@ namespace OneJourney.Tests.EditMode
                 ? RunSession.CurrentEvent.DisplayName : CombatManager.EnemyTeam[0].DisplayName);
         }
 
-        [TestCase(9, 1)]
-        [TestCase(7, 0)]
+        [TestCase(11, 1)]
+        [TestCase(9, 0)]
         public void ScoutEncounter_EventTriggersCrisis_PreviewsActualAmbush(int risk, int food)
         {
             RunSession.MarkGrasslandBossDefeated();
@@ -499,6 +499,49 @@ namespace OneJourney.Tests.EditMode
             Assert.IsTrue(RunSession.TryContinue(out var issue), issue);
             Assert.AreEqual(GameState.Combat, RunSession.CurrentState);
             Assert.AreEqual(CombatManager.EnemyTeam[0].DisplayName + "+" + CombatManager.EnemyTeam[1].DisplayName, preview);
+        }
+
+        [Test]
+        public void TryContinue_CrisisAtCamp_ReducesRiskOnceAndDefersAmbush()
+        {
+            RunSession.SetRiskForTest(11);
+            RunSession.TryMoveToNode(FindReachable(NodeType.Camp));
+            Assert.AreEqual(5, RunSession.Risk);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out var issue), issue);
+            Assert.AreEqual(GameState.Camp, RunSession.CurrentState);
+            Assert.AreEqual(3, RunSession.Risk);
+            Assert.IsTrue(RunSession.AmbushPending);
+            Assert.IsTrue(RunSession.LeaveCamp());
+            RunSession.TryMoveToNode(RegionMap.ReachableNext()[0]);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.AreEqual(GameState.Combat, RunSession.CurrentState);
+            Assert.AreEqual(2, CombatManager.EnemyTeam.Count);
+            Assert.AreEqual(4, RunSession.Risk);
+            Assert.IsFalse(RunSession.AmbushPending);
+        }
+
+        [TestCase(14, 10, false)]
+        [TestCase(16, 11, true)]
+        [TestCase(16, 12, true)]
+        public void TryContinue_SavedFoodAndRisk_PreservesValuesAndPredictsNextMove(int food, int risk, bool expectedAmbush)
+        {
+            RunSession.MarkGrasslandBossDefeated();
+            RunSession.AddRelic("R01");
+            RunSession.SetFoodForTest(food);
+            RunSession.SetRiskForTest(risk);
+            Assert.IsTrue(RunSession.SaveMapCheckpoint(out var issue), issue);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.AreEqual(food, RunSession.Food);
+            Assert.AreEqual(risk, RunSession.Risk);
+            int index = FindReachable(NodeType.Combat);
+            RunSession.ScoutEncounter(index, -1, out bool ambush);
+            Assert.AreEqual(expectedAmbush, ambush);
+            RunSession.TryMoveToNode(index);
+            Assert.AreEqual(expectedAmbush, RunSession.AmbushPending);
+            Assert.AreEqual(expectedAmbush ? 5 : 11, RunSession.Risk);
         }
 
         [Test]

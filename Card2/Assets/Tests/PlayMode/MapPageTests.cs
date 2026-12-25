@@ -54,6 +54,8 @@ namespace OneJourney.Tests.PlayMode
 
             var page = UnityEngine.Object.FindObjectOfType<MapPageView>();
             var nodes = page.GetComponentsInChildren<MapNodeView>();
+            StringAssert.Contains("粮食 16/30", page.transform.Find("HeaderPanel/Resources").GetComponent<TMP_Text>().text);
+            StringAssert.Contains("0/12", page.transform.Find("HeaderPanel/Risk").GetComponent<TMP_Text>().text);
             Assert.AreEqual(17, nodes.Length);
             Assert.AreEqual(3, nodes.Count(n => n.Button.IsInteractable()));
             Assert.AreEqual(page.PreferredButton.gameObject, EventSystem.current.currentSelectedGameObject);
@@ -165,6 +167,7 @@ namespace OneJourney.Tests.PlayMode
             Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(71)));
             for (int row = 1; row <= 5; row++)
                 Assert.IsTrue(RegionMap.TryMoveTo(RegionMap.ReachableNext().First(), out _));
+            RunSession.SetRiskForTest(10);
             Assert.IsTrue(RunSession.SaveMapCheckpoint(out string issue), issue);
             RunSession.Reset();
             FormationTests.Click("Button_继续游戏");
@@ -175,6 +178,8 @@ namespace OneJourney.Tests.PlayMode
             StringAssert.Contains("5/6 层 · 剩余 1 层", progress.text);
             Assert.IsFalse(progress.isTextOverflowing);
             var risk = page.transform.Find("HeaderPanel/Risk").GetComponent<TMP_Text>();
+            StringAssert.Contains("10/12", risk.text);
+            StringAssert.Contains("首领", risk.text);
             Assert.IsFalse(risk.isTextOverflowing, risk.text);
             Assert.IsFalse(risk.isTextTruncated, risk.text);
             var nodes = page.transform.Find("RoutePanel/NodeLayer");
@@ -197,6 +202,8 @@ namespace OneJourney.Tests.PlayMode
             Assert.AreEqual(6, RegionMap.CurrentLayer);
             Assert.AreEqual(0, RegionMap.RemainingLayers);
             Assert.AreEqual("EN10", CombatManager.EnemyTeam.Single().Id);
+            Assert.AreEqual(5, RunSession.Risk);
+            Assert.IsFalse(RunSession.AmbushPending);
         }
     }
 }

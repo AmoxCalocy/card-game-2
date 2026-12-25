@@ -1649,8 +1649,10 @@ namespace OneJourney.Core
             int gain = jungle ? GameStartParameters.ForestMoveRisk : GameStartParameters.GrasslandMoveRisk;
             string ambush = jungle ? "伏匪+毒丝蛛" : "路匪+野犬";
             string risk = $"{RunSession.Risk}/{GameStartParameters.RiskThreshold}";
+            if (RegionMap.RemainingLayers == 1)
+                return $"{risk}  ·  移动 +{gain}  ·  首领战优先，不触发危机伏击";
             if (RunSession.AmbushPending)
-                return $"下次移动触发危机伏击（{ambush}，精英奖励） · 风险 {risk}";
+                return $"{risk}  ·  遇战斗、精英或事件触发伏击（{ambush}）";
             return $"{risk}  ·  移动 +{gain}  ·  精英额外 +{GameStartParameters.EliteMoveRiskExtra}"
                 + $"  ·  满值触发伏击（{ambush}，精英奖励）";
         }
@@ -1676,13 +1678,8 @@ namespace OneJourney.Core
                 desc += "\n";
             }
 
-            desc += BuildResourceLine();
-            if (RunSession.Risk > 0) desc += " | 风险 " + RunSession.Risk;
-            desc += "\n";
-            desc += "风险提示：" + (jungle ? "密林每次移动风险 +2" : "草原每次移动风险 +1")
-                + "，精英节点额外 +1；达到 " + GameStartParameters.RiskThreshold
-                + " 触发危机伏击（" + (jungle ? "伏匪+毒丝蛛" : "路匪+野犬") + "，按精英奖励结算）。\n";
-            if (RunSession.AmbushPending) desc += "⚠ 危机伏击将触发！\n";
+            desc += BuildResourceLine() + "\n";
+            desc += "风险提示：" + BuildMapRiskHint() + "\n";
 
             desc += "可移动节点：";
             var reachable = RegionMap.ReachableNext();

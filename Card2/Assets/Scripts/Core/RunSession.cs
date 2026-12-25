@@ -61,7 +61,7 @@ namespace OneJourney.Core
         public static int Wealth { get; private set; }
         public static int Reputation { get; private set; }
         public static int Materials { get; private set; }
-        public static int Risk { get; private set; }              // 当前区域风险 0-10
+        public static int Risk { get; private set; }              // 当前区域风险，上限为 RiskThreshold
         public static int PlayerHp { get; private set; }
         public static string NewPartnerId { get; private set; }
 
@@ -1663,6 +1663,8 @@ namespace OneJourney.Core
                 return false;
             }
 
+            // 兼容旧档中已标记伏击的首领入口。
+            if (node.Type == NodeType.Boss) AmbushPending = false;
             RecordResolution("战斗", "进入节点战斗",
                 CombatManager.IsActive
                     ? CombatManager.EnemyTeam[0].DisplayName + "（" + RegionMapNode.NodeTypeName(node.Type) + "）"
@@ -1737,7 +1739,7 @@ namespace OneJourney.Core
         /// <summary>
         /// 移动结算（A2-18，配置表 §2.4/§9）：先执行地图移动，成功后结算粮食消耗、
         /// 粮食不足惩罚（主角疲劳 +1、风险 +2）、风险增长（区域基础 +1，精英额外 +1）。
-        /// 风险达到阈值 10 时重置为 5 并标记危机伏击待触发（实际伏击战斗留待节点内容接入）。
+        /// 移动达到风险阈值时重置风险。首领战优先，营地保留伏击标记。
         /// 返回可读结算文本；移动被拒绝时返回原因且资源不变。
         /// </summary>
         public static string TryMoveToNode(int nodeIndex)
@@ -1780,13 +1782,16 @@ namespace OneJourney.Core
             Risk = System.Math.Min(Risk + riskGain, GameStartParameters.RiskThreshold);
             effects.Add("风险 +" + riskGain + "（当前 " + Risk + "/" + GameStartParameters.RiskThreshold + "）");
 
-            // 风险阈值：达到 10 → 重置 5 + 危机伏击标记（伏击战斗在节点内容接入后触发）
-            bool crisis = Risk >= GameStartParameters.RiskThreshold;
-            if (crisis)
+            if (Risk >= GameStartParameters.RiskThreshold)
             {
                 Risk = GameStartParameters.RiskAfterCrisis;
                 AmbushPending = true;
-                effects.Add("风险达到阈值！重置为 " + GameStartParameters.RiskAfterCrisis + "，危机伏击待触发");
+                effects.Add("风险达到阈值，重置为 " + Risk);
+            }
+            if (AmbushPending)
+            {
+                AmbushPending = node.Type != NodeType.Boss;
+                effects.Add(AmbushPending ? "危机伏击待触发" : "首领战优先，取消危机伏击");
             }
 
             string result = "移动到 " + node.DisplayName + "（第 " + node.Layer + " 层 / "
