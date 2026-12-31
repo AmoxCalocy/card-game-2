@@ -234,6 +234,159 @@ namespace OneJourney.Tests.PlayMode
             Assert.IsNotNull(UnityEngine.Object.FindObjectOfType<MapPageView>().PreferredButton);
         }
 
+        [UnityTest]
+        public IEnumerator Continue_NoEliteRoute_UsesTownAndBothRelicSlotsBeforeFinalBoss()
+        {
+            // 从开局地图进入场景，不预置伙伴、资源、战利品或解锁标记。
+            RunSession.StartNewGame(118);
+            RunSession.Reset();
+            Click("Button_继续游戏");
+            yield return null;
+            Assert.IsNull(GameObject.Find("HeaderPanel/RelicsButton"));
+            FormationTests.Click("HeaderPanel/FormationButton");
+            yield return null;
+            FormationTests.Click("Panel/Apply");
+            FormationTests.Click("HeaderPanel/DeckButton");
+            yield return null;
+            Assert.IsNull(GameObject.Find("DeckPanel/RelicTab"));
+            FormationTests.Click("DeckPanel/Close");
+
+            // 草原两次搜集加上首领奖励，恰好够建造铁匠铺。
+            yield return VisitCamp(0, gather: true);
+            yield return VisitNode(3, NodeType.Event);
+            Assert.AreEqual("E08", RunSession.CurrentEvent.Id);
+            Click("EventDynamic_Option_接纳");
+            yield return null;
+            FormationTests.Click("Detail/Toggle");
+            FormationTests.Click("Panel/Apply");
+            CollectionAssert.AreEqual(new[] { "PLAYER", "P05" }, PartnerRoster.FormationIds());
+            yield return WinAndCollect(6);
+            yield return WinAndCollect(9);
+            yield return VisitCamp(13, gather: true);
+            yield return WinAndCollect(15);
+            Assert.AreEqual(ContentRegion.Jungle, RegionMap.Region);
+            Assert.AreEqual(0, RegionMap.CurrentLayer);
+            Assert.AreEqual(1, RunSession.EquippedRelics.Count);
+
+            yield return VisitNode(1, NodeType.Camp);
+            foreach (string id in new[] { "B03", "B04", "B05" })
+                Assert.IsNull(RunSession.BuildBlockReason(id), id);
+            Click("CampDynamic_Facility_铁匠铺");
+            Click("ConfirmButton");
+            yield return null;
+            Assert.IsTrue(RunSession.HasBuilding("B03"));
+            Assert.IsTrue(RunSession.FreeUpgradePending);
+            Click("CampDynamic_Facility_离开营地");
+            yield return null;
+            yield return WinAndCollect(5);
+            yield return VisitNode(8, NodeType.Event);
+            Assert.AreEqual("E17", RunSession.CurrentEvent.Id);
+            Click("EventDynamic_Option_供奉");
+            yield return null;
+            Assert.IsTrue(RunSession.HasRelic("R02"));
+            Assert.IsFalse(RunSession.IsEquipped("R02"));
+            Assert.AreEqual(1, RunSession.RelicSlots);
+
+            yield return VisitNode(11, NodeType.Camp);
+            Assert.AreEqual(1, RunSession.RelicSlots);
+            Click("CampDynamic_Facility_离开营地");
+            yield return null;
+            Assert.AreEqual(2, RunSession.RelicSlots);
+            Assert.IsFalse(RunSession.JungleEliteDefeated);
+            yield return VisitCamp(13);
+            Assert.AreEqual(1, RegionMap.RemainingLayers);
+
+            // 最终首领前在地图上调整牌组与第二槽，一次确认两页改动。
+            int active = RunSession.CampaignDeck.Active.Count;
+            FormationTests.Click("HeaderPanel/DeckButton");
+            yield return null;
+            FormationTests.Click("DeckPanel/Move");
+            FormationTests.Click("DeckPanel/RelicTab");
+            yield return null;
+            FormationTests.Click("Items/Item1");
+            FormationTests.Click("Detail/Replace");
+            FormationTests.Click("Panel/Apply");
+            yield return null;
+            Assert.AreEqual(active - 1, RunSession.CampaignDeck.Active.Count);
+            Assert.AreEqual("R02", RunSession.EquippedRelics[1]);
+            FormationTests.Click("HeaderPanel/FormationButton");
+            yield return null;
+            FormationTests.Click("Detail/Swap");
+            FormationTests.Click("Active/Slot2");
+            FormationTests.Click("Panel/Apply");
+            yield return null;
+            yield return WinAndCollect(15);
+            Assert.AreEqual(GameState.Settlement, RunSession.CurrentState);
+            Assert.IsNotNull(GameObject.Find("VictoryCard"));
+            Assert.AreEqual("密林 · 第 6 层", RunSession.LastSettlement.RegionProgress);
+            Assert.AreEqual("1 座", RunSession.LastSettlement.Buildings);
+            Assert.AreEqual("2 件", RunSession.LastSettlement.Relics);
+        }
+
+        private static IEnumerator VisitNode(int index, NodeType expected)
+        {
+            Assert.AreEqual(GameState.Map, RunSession.CurrentState);
+            Assert.AreEqual(expected, RegionMap.Nodes[index].Type);
+            Click("MapNode_" + index);
+            Click("MapNode_" + index);
+            yield return null;
+            Assert.AreEqual(index, RegionMap.CurrentNodeIndex);
+        }
+
+        private static IEnumerator VisitCamp(int index, bool gather = false)
+        {
+            yield return VisitNode(index, NodeType.Camp);
+            if (gather)
+            {
+                Assert.IsFalse(GameObject.Find("CampDynamic_Facility_铁匠铺").GetComponent<Button>().IsInteractable());
+                Click("CampDynamic_Facility_搜集物资");
+                Click("ConfirmButton");
+                yield return null;
+            }
+            Click("CampDynamic_Facility_离开营地");
+            yield return null;
+        }
+
+        private static IEnumerator WinAndCollect(int index)
+        {
+            bool boss = index == 15;
+            bool plainsBoss = boss && RegionMap.Region == ContentRegion.Plains;
+            yield return VisitNode(index, boss ? NodeType.Boss : NodeType.Combat);
+            Assert.AreEqual(boss ? EncounterConfig.EncounterType.Boss : EncounterConfig.EncounterType.Normal,
+                CombatManager.CurrentEncounterType);
+            if (boss && !plainsBoss)
+            {
+                Assert.AreEqual("EN10", CombatManager.EnemyTeam.Single().Id);
+                Assert.AreEqual("P05", CombatManager.PlayerTeam[0].Id);
+                Assert.IsTrue(RunSession.IsEquipped("R02"));
+            }
+
+            // 省略战斗回合，沿用正式胜利结算和奖励页回调。
+            foreach (var enemy in CombatManager.EnemyTeam) enemy.TakeTrueDamage(enemy.CurrentHp);
+            CombatManager.CheckEndCondition();
+            UnityEngine.Object.FindObjectOfType<BattleView>().Refresh();
+            yield return null;
+            if (plainsBoss)
+            {
+                Assert.AreEqual(1, RunSession.RelicSlots);
+                Assert.IsNotNull(GameObject.Find("HeaderPanel/RelicsButton"));
+                Assert.IsNull(RunSession.BuildBlockReason("B03"));
+                Options("RewardCard_").First().onClick.Invoke();
+                yield return null;
+                yield return null;
+                Options("RewardRelic_").First(b => b.name != "RewardRelic_R02").onClick.Invoke();
+            }
+            else
+            {
+                Click("SkipBtn");
+                Click("ConfirmButton");
+            }
+            yield return null;
+            yield return null;
+            Click("ContinueBtn");
+            yield return null;
+        }
+
         private static Button[] Options(string prefix)
         {
             return UnityEngine.Object.FindObjectsOfType<Button>()

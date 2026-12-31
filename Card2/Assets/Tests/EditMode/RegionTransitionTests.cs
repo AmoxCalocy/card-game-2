@@ -236,6 +236,61 @@ namespace OneJourney.Tests.EditMode
             Assert.AreEqual(GameStartParameters.ForestMoveRisk, RunSession.Risk, "密林移动风险 +2");
         }
 
+        [Test]
+        public void StartNewGame_SoloWithoutElitesOrOptionalRewards_UnlocksManagementBeforeFinalBoss()
+        {
+            RunSession.Reset();
+            RunSession.StartNewGame(1);
+            // 原图两区只走营地、普通战斗和首领。不行动、不招募、不领取自选奖励。
+            int[] route = { 1, 5, 7, 9, 12, 15, 1, 4, 8, 10, 13, 15 };
+            for (int step = 0; step < route.Length; step++)
+            {
+                bool jungle = step >= 6;
+                Assert.AreEqual(jungle ? ContentRegion.Jungle : ContentRegion.Plains, RegionMap.Region);
+                Assert.AreEqual(step % 6, RegionMap.CurrentLayer);
+                Assert.AreEqual(GameState.Map, RunSession.CurrentState);
+                Assert.IsTrue(RunSession.CanEditFormation);
+                Assert.IsTrue(RunSession.CanEditInventory);
+                Assert.AreEqual(jungle, RunSession.GrasslandBossDefeated);
+                Assert.AreEqual(jungle, RunSession.RelicManagementUnlocked);
+                Assert.AreEqual(!jungle ? 0 : step < 10 ? 1 : 2, RunSession.RelicSlots);
+                Assert.IsFalse(RunSession.JungleEliteDefeated);
+                Assert.IsEmpty(RunSession.Relics);
+                Assert.IsFalse(PartnerRoster.All.Exists(p => p.IsRecruited));
+                Assert.AreEqual(GameStartParameters.StartingDeck.Length, RunSession.CampaignDeck.Count);
+
+                int index = route[step];
+                var node = RegionMap.Nodes[index];
+                RunSession.TryMoveToNode(index);
+                Assert.AreEqual(GameState.Move, RunSession.CurrentState);
+                Assert.IsFalse(RunSession.AmbushPending);
+                if (node.Type == NodeType.Camp)
+                {
+                    Assert.IsTrue(GameFlow.TryTransition(GameState.Camp, "独行路线入营"));
+                    RunSession.EnterCampNode();
+                    foreach (string id in new[] { "B03", "B04", "B05" })
+                    {
+                        string reason = RunSession.BuildBlockReason(id);
+                        if (jungle) StringAssert.Contains("建材不足", reason);
+                        else StringAssert.Contains("草原首领", reason);
+                    }
+                    Assert.IsTrue(RunSession.LeaveCamp());
+                    continue;
+                }
+
+                Assert.AreEqual(step % 6 == 5 ? NodeType.Boss : NodeType.Combat, node.Type);
+                Assert.IsTrue(RunSession.StartNodeCombat(node));
+                Assert.AreEqual(1, CombatManager.PlayerTeam.Count);
+                foreach (var enemy in CombatManager.EnemyTeam) enemy.TakeTrueDamage(enemy.CurrentHp);
+                CombatManager.CheckEndCondition();
+                if (step == 9) Assert.AreEqual(1, RunSession.RelicSlots, "第 4 层奖励未处理");
+                RewardResolver.SkipReward();
+                if (step < route.Length - 1)
+                    Assert.IsTrue(RunSession.CompleteRewardAndReturnToMap(out string result), result);
+            }
+            Assert.AreEqual(GameState.Victory, RunSession.CurrentState);
+        }
+
         // ---- 辅助 ----
 
         private static bool IsJungleEnemyId(string id)

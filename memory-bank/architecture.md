@@ -92,6 +92,11 @@ aiEditMode: inherit
 - `EnemyIntentTests.cs` — 覆盖意图抽取与执行、默认目标、草原五种敌人的生命与伤害预告、密林首领生命及八种防御意图。
 - `EncounterConfig.cs` — 9 组遭遇表（草原普通×2/精英/首领，密林普通×3/精英/首领，含标签/区域/类型）；`RunSession._testEncounterIndex` 翻页选择。
 
+## 绕过精英的核心功能解锁验证（A3-27.5，2026-12-31 用户验证通过）
+- `RegionTransitionTests.cs` 用种子 1 从新局逐层移动，检查地图上的 `CanEditFormation`、`CanEditInventory`、`RelicManagementUnlocked` 和 `RelicSlots`。旅人保持初始牌组和空遗物收藏。草原首领战前，`BuildBlockReason` 提示需要击败首领。进入密林后，这条路线的城镇建筑仍因建材不足而不可建。
+- `BossRewardTests.cs` 用种子 118 从开局存档进入 `SampleScene`，通过界面完成招募、建设、领奖、换位与牌组和遗物的跨页确认。密林第 4 层离营后第 2 槽开放，`JungleEliteDefeated` 仍为假。进入 EN10 战斗时核对艾达在前排且铁锅已装备，胜利后检查结算页。
+- 两条路线均使用生成的地图与实际资源结算，战斗直接击败敌人后调用 `CombatManager.CheckEndCondition`。复现步骤见[A3-27.5 路线记录](implementation-plan.md#a3-275-检查核心功能解锁p1)。
+
 ## 六层路线招募验证（A3-27.4，2026-12-31 用户验证通过）
 - `RecruitmentRouteTests.cs` 在 EditMode 中关闭自动存档，用独立的 `GameRandom` 从 `RegionMap.ReachableNext()` 选路。通过 `RunSession` 执行移动、伏击、入营和事件选择。战斗直接击败敌人，再由 `CombatManager.CheckEndCondition` 结算资源、战斗招募和区域切换。
 - 两组各 1,000 局，逐步核对实际招募人数，检查已招募伙伴的事件不再出现。测试结果 XML 的 `output` 记录各伙伴的遇到次数和成功人数。抽样方法与结果见[A3-27.4 招募抽样](implementation-plan.md#a3-274-验证长路线上的伙伴招募p1)。
