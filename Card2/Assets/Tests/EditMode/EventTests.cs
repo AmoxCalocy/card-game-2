@@ -759,6 +759,11 @@ namespace OneJourney.Tests.EditMode
             Assert.AreEqual(0, Partner("P08").RecruitmentDeclines);
             Assert.IsFalse(Partner("P08").IsInActiveTeam);
             Assert.AreEqual(4, RunSession.Reputation);
+
+            int loyalty = Partner("P08").Loyalty;
+            RunSession.ApplyPendingEventCombatRewards();
+            Assert.AreEqual(loyalty, Partner("P08").Loyalty, "重复结算不能变成重复招募");
+            Assert.AreEqual(4, RunSession.Reputation);
         }
 
         [Test]
@@ -834,6 +839,56 @@ namespace OneJourney.Tests.EditMode
         }
 
         // ---- 通用规则 ----
+
+        [TestCase(0, 10000)]
+        [TestCase(1, 5000)]
+        [TestCase(2, 2500)]
+        [TestCase(3, 1250)]
+        [TestCase(4, 625)]
+        public void StartEventFromNode_DeclineAdrian_OnlyHisDrawWeightHalves(int declines, int weight)
+        {
+            for (int i = 0; i < declines; i++)
+            {
+                Enter("E04");
+                Choose(1);
+            }
+
+            Assert.AreEqual(declines, Partner("P01").RecruitmentDeclines);
+            Assert.AreEqual(0, Partner("P03").RecruitmentDeclines);
+            // 用同一批节点种子对照实际抽取。只查看事件，不结算这些抽样选项。
+            var node = new RegionMapNode { EventPoolIds = new[] { "E04", "E02", "E01" } };
+            for (int seed = 1; seed <= 256; seed++)
+            {
+                node.EncounterSeed = seed;
+                int roll = new GameRandom(seed).Next(weight + 20000);
+                string expected = roll < weight ? "E04" : roll < weight + 10000 ? "E02" : "E01";
+                Assert.IsTrue(RunSession.StartEventFromNode(node));
+                Assert.AreEqual(expected, RunSession.CurrentEvent.Id, "节点种子 " + seed);
+            }
+        }
+
+        [Test]
+        public void StartNewGame_AfterDeclineAndRecruitment_RestoresSoloAndClearsDeclines()
+        {
+            Enter("E04");
+            Choose(1);
+            Enter("E02");
+            Choose(0);
+            Assert.AreEqual(1, Partner("P01").RecruitmentDeclines);
+            Assert.IsTrue(Partner("P03").IsRecruited);
+
+            // 只切回主菜单，避免 RunSession.Reset 提前清掉待验证的数据。
+            GameFlow.Reset();
+            RunSession.StartNewGame(274);
+            Assert.AreEqual(GameState.Map, RunSession.CurrentState);
+            Assert.IsEmpty(RunSession.EventFlags);
+            Assert.AreEqual(0, PartnerRoster.ActiveCount);
+            foreach (var partner in PartnerRoster.All)
+            {
+                Assert.IsFalse(partner.IsRecruited);
+                Assert.AreEqual(0, partner.RecruitmentDeclines);
+            }
+        }
 
         [Test]
         public void Recruit_AlreadyRecruited_LoyaltyPlus10()

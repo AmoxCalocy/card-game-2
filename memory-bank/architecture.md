@@ -4,7 +4,7 @@ injectMode: inherit
 aiEditMode: inherit
 ---
 
-# 架构与文件职责（截至 2026-12-25）
+# 架构与文件职责（截至 2026-12-31）
 
 ## 目录与程序集
 - `Assets/Scripts/Core/` — 核心运行时逻辑（程序集 OneJourney.Core，无外部引用）。
@@ -91,6 +91,11 @@ aiEditMode: inherit
 - `EnemyUnit.cs` — 敌人单位（继承 CombatUnit）：`EnemyIntentExec`（攻击/全体攻击/防御/掠夺 + 副作用 BleedStacks/DiseaseStacks + 诱饵标记 `TargetsPlayer`）+ `RollIntent`（种子驱动加权抽取）+ 10 种敌人工厂（EN01-EN10，按配置表 §5）；草原 EN01–EN05 生命依次为 32、26、42、40、66，最高单次伤害依次为 8、8、12、13、15。密林 EN10 生命为 68；EN01/03/04/05/07/08/09/10 的防御意图护甲依次为 5/5/5/8/4/6/5/9。
 - `EnemyIntentTests.cs` — 覆盖意图抽取与执行、默认目标、草原五种敌人的生命与伤害预告、密林首领生命及八种防御意图。
 - `EncounterConfig.cs` — 9 组遭遇表（草原普通×2/精英/首领，密林普通×3/精英/首领，含标签/区域/类型）；`RunSession._testEncounterIndex` 翻页选择。
+
+## 六层路线招募验证（A3-27.4，2026-12-31 用户验证通过）
+- `RecruitmentRouteTests.cs` 在 EditMode 中关闭自动存档，用独立的 `GameRandom` 从 `RegionMap.ReachableNext()` 选路。通过 `RunSession` 执行移动、伏击、入营和事件选择。战斗直接击败敌人，再由 `CombatManager.CheckEndCondition` 结算资源、战斗招募和区域切换。
+- 两组各 1,000 局，逐步核对实际招募人数，检查已招募伙伴的事件不再出现。测试结果 XML 的 `output` 记录各伙伴的遇到次数和成功人数。抽样方法与结果见[A3-27.4 招募抽样](implementation-plan.md#a3-274-验证长路线上的伙伴招募p1)。
+- `EventTests.cs` 对照固定节点种子验证放弃 0 至 4 次后的相对权重、其他伙伴和普通事件的权重、新局重置及 E18 胜利奖励只结算一次。种子 14 的两条自然路线另由 `RecruitmentRouteTests` 覆盖，保留原始地图连线、事件池和节点种子。
 
 ## 粮食与风险（A3-27.3，2026-12-25 用户验证通过）
 - 新局使用 `GameStartParameters.StartFood` 的 16 粮，读档保留原粮食和风险。存档格式仍为版本 5。`CampaignSaveValidator`、移动和侦察均读取 `RiskThreshold`（12）。事件增加风险时最多到 12，下一次移动结算时检查伏击。
