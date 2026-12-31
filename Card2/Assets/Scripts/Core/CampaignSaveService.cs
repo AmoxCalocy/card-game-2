@@ -421,17 +421,9 @@ namespace OneJourney.Core
             if (!ValidateIds(data.BuildingIds, "建筑", id => BuildingCatalog.Find(id) != null, out issue)) return false;
             if (!ValidateIds(data.EventFlags, "事件标记", id => EventCatalog.Find(id) != null, out issue)) return false;
             if (data.Flags == null) return Fail("战役标记缺失", out issue);
-            if (data.Flags.JungleEliteDefeated && (!data.Flags.GrasslandBossDefeated || legacySlots))
-                return Fail("密林精英解锁标记无效", out issue);
             if (!ValidateMap(data.Map, out issue)) return false;
-            var checkpoint = (SaveCheckpointKind)data.Checkpoint;
-            if (data.Flags.SecondRelicSlotUnlocked)
-            {
-                int completed = data.Map.Path.Count - (checkpoint == SaveCheckpointKind.Map ? 0 : 1);
-                if (legacySlots || !data.Flags.GrasslandBossDefeated || data.Map.Region != (int)ContentRegion.Jungle ||
-                    (!data.Flags.JungleEliteDefeated && completed < JourneyRules.Current.GuaranteedSlotLayer(data.Map.LayerCount)))
-                    return Fail("第二遗物槽与密林进度不符", out issue);
-            }
+            if (!ValidateProgress(data.Map, (SaveCheckpointKind)data.Checkpoint, data.Flags, legacySlots, out issue))
+                return false;
             if (data.HasLoadout)
             {
                 issue = CampaignDeck.ValidateActive(data.Deck.Cards, data.ActiveCards);
@@ -445,16 +437,41 @@ namespace OneJourney.Core
             }
             if (!Enum.IsDefined(typeof(CampAction), data.Flags.UsedCampAction))
                 return Fail("营地行动标记无效", out issue);
-            if (!ValidateRunRecords(data.RunRecords, out issue)) return false;
+            return ValidateRunRecords(data.RunRecords, out issue);
+        }
 
-            if (checkpoint == SaveCheckpointKind.NodeEntry && data.Map.CurrentNodeIndex < 0)
+        private static bool ValidateProgress(RegionMapSaveData map, SaveCheckpointKind checkpoint,
+            CampaignFlagSaveData flags, bool legacySlots, out string issue)
+        {
+            issue = null;
+            if (checkpoint == SaveCheckpointKind.NodeEntry && map.CurrentNodeIndex < 0)
                 return Fail("节点入口检查点缺少当前位置", out issue);
-            if (checkpoint == SaveCheckpointKind.Camp)
+            if (checkpoint == SaveCheckpointKind.Camp &&
+                (map.CurrentNodeIndex < 0 || map.Nodes[map.CurrentNodeIndex].Type != (int)NodeType.Camp))
+                return Fail("营地检查点不在营地节点", out issue);
+
+            // 首领战只能从节点入口重开。胜利后已转区或结局，原地图没有下一步。
+            int completed = map.Path.Count - (checkpoint == SaveCheckpointKind.Map ? 0 : 1);
+            if (completed == map.LayerCount)
+                return Fail("首领节点不能作为已完成的地图检查点", out issue);
+
+            bool supportsJungleSlots = !legacySlots && flags.GrasslandBossDefeated && map.Region == (int)ContentRegion.Jungle;
+            if (flags.JungleEliteDefeated)
             {
-                if (data.Map.CurrentNodeIndex < 0
-                    || data.Map.Nodes[data.Map.CurrentNodeIndex].Type != (int)NodeType.Camp)
-                    return Fail("营地检查点不在营地节点", out issue);
+                // 只核实已有胜利标记。精英节点可能被伏击替代，不能从路径推断胜利。
+                bool passedElite = false;
+                for (int i = 0; i < completed; i++)
+                {
+                    if (map.Nodes[map.Path[i]].Type != (int)NodeType.Elite) continue;
+                    passedElite = true;
+                    break;
+                }
+                if (!supportsJungleSlots || !passedElite) return Fail("密林精英胜利标记与已完成路径不符", out issue);
             }
+
+            if (flags.SecondRelicSlotUnlocked && (!supportsJungleSlots ||
+                (!flags.JungleEliteDefeated && completed < JourneyRules.Current.GuaranteedSlotLayer(map.LayerCount))))
+                return Fail("第二遗物槽与密林进度不符", out issue);
 
             return true;
         }

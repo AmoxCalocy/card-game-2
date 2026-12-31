@@ -192,7 +192,10 @@ namespace OneJourney.Tests.EditMode
             map.Path.AddRange(new[] { 1, 5 });
             map.VisitedIndexes.AddRange(map.Path);
             map.CurrentNodeIndex = 5;
+            data.Partners.Find(p => p.Id == "P01").RecruitmentDeclines = 2;
             WriteTestSave(path, envelope, data);
+            Assert.IsFalse(envelope.Payload.Contains("EncounterSeed"));
+            Assert.IsFalse(envelope.Payload.Contains("SecondRelicSlotUnlocked"));
 
             RunSession.Reset();
             Assert.IsTrue(RunSession.TryContinue(out string issue), issue);
@@ -200,21 +203,35 @@ namespace OneJourney.Tests.EditMode
             Assert.AreEqual(2, RegionMap.RemainingLayers);
             CollectionAssert.AreEqual(map.Path, RegionMap.Path);
             CollectionAssert.AreEqual(new[] { 4, 5 }, RegionMap.Nodes[1].NextIndexes);
+            int bossSeed = RegionMap.Nodes[9].EncounterSeed;
+            Assert.Greater(bossSeed, 0);
+            Assert.AreEqual(UnityEngine.JsonUtility.ToJson(data.Random),
+                UnityEngine.JsonUtility.ToJson(RunSession.Random.CaptureState()), "补种子不能推进战役随机数");
             Assert.IsTrue(RunSession.SaveMapCheckpoint(out issue), issue);
             Assert.AreEqual(5, UnityEngine.JsonUtility.FromJson<LegacyEnvelope>(File.ReadAllText(path)).SchemaVersion);
 
             RunSession.Reset();
             Assert.IsTrue(RunSession.TryContinue(out issue), issue);
             CollectionAssert.AreEqual(new[] { 8 }, RegionMap.ReachableNext());
+            Assert.AreEqual(bossSeed, RegionMap.Nodes[9].EncounterSeed);
             RunSession.TryMoveToNode(8);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.AreEqual(GameState.Camp, RunSession.CurrentState);
+            Assert.IsTrue(RunSession.LeaveCamp());
             RunSession.TryMoveToNode(9);
             Assert.IsTrue(RunSession.StartNodeCombat(RegionMap.Nodes[9]));
-            CombatManager.EnemyTeam[0].TakeTrueDamage(999);
-            CombatManager.CheckEndCondition();
+            WinAndFinishRewards(1);
+            Assert.AreEqual(ContentRegion.Jungle, RegionMap.Region);
+            int firstSeed = RegionMap.Nodes[0].EncounterSeed;
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
             Assert.AreEqual(ContentRegion.Jungle, RegionMap.Region);
             Assert.AreEqual(6, RegionMap.LayerCount);
             Assert.AreEqual(16, RegionMap.Nodes.Count);
             Assert.IsEmpty(RegionMap.Path);
+            Assert.AreEqual(firstSeed, RegionMap.Nodes[0].EncounterSeed);
+            Assert.AreEqual(2, PartnerRoster.Find("P01").RecruitmentDeclines);
         }
 
         [TestCase("layers")]
@@ -234,6 +251,50 @@ namespace OneJourney.Tests.EditMode
             RunSession.Reset();
             Assert.IsFalse(RunSession.TryContinue(out string issue));
             StringAssert.Contains("地图", issue);
+            Assert.IsFalse(RegionMap.IsGenerated);
+        }
+
+        [TestCase(SaveCheckpointKind.NodeEntry, 2)]
+        [TestCase(SaveCheckpointKind.Map, 0)]
+        public void TryContinue_NoCompletedElite_RejectsEliteWinFlag(SaveCheckpointKind checkpoint, int column)
+        {
+            string path = CampaignSaveService.PrimaryPath;
+            var envelope = UnityEngine.JsonUtility.FromJson<LegacyEnvelope>(File.ReadAllText(path));
+            var data = UnityEngine.JsonUtility.FromJson<CampaignSaveData>(envelope.Payload);
+            data.Map.Region = (int)ContentRegion.Jungle;
+            data.Flags.GrasslandBossDefeated = true;
+            data.Flags.JungleEliteDefeated = true;
+            data.Checkpoint = (int)checkpoint;
+            data.Map.Path.AddRange(new[] { column, column + 3, column + 6 });
+            data.Map.VisitedIndexes.AddRange(data.Map.Path);
+            data.Map.CurrentNodeIndex = column + 6;
+            Assert.AreEqual(checkpoint == SaveCheckpointKind.NodeEntry,
+                data.Map.Nodes[data.Map.CurrentNodeIndex].Type == (int)NodeType.Elite);
+            WriteTestSave(path, envelope, data);
+
+            RunSession.Reset();
+            Assert.IsFalse(RunSession.TryContinue(out var issue));
+            StringAssert.Contains("密林精英", issue);
+            Assert.IsFalse(RegionMap.IsGenerated);
+            Assert.AreEqual(0, RunSession.RelicSlots);
+        }
+
+        [TestCase(4)]
+        [TestCase(5)]
+        public void TryContinue_MapCheckpointAtBoss_RejectsDeadEnd(int version)
+        {
+            string path = CampaignSaveService.PrimaryPath;
+            var envelope = UnityEngine.JsonUtility.FromJson<LegacyEnvelope>(File.ReadAllText(path));
+            var data = UnityEngine.JsonUtility.FromJson<CampaignSaveData>(envelope.Payload);
+            envelope.SchemaVersion = version;
+            data.Map.Path.AddRange(version == 4 ? new[] { 0, 3, 6, 9 } : new[] { 0, 3, 6, 9, 12, 15 });
+            data.Map.VisitedIndexes.AddRange(data.Map.Path);
+            data.Map.CurrentNodeIndex = data.Map.Path[data.Map.Path.Count - 1];
+            WriteTestSave(path, envelope, data);
+
+            RunSession.Reset();
+            Assert.IsFalse(RunSession.TryContinue(out var issue));
+            StringAssert.Contains("首领", issue);
             Assert.IsFalse(RegionMap.IsGenerated);
         }
 
@@ -547,17 +608,30 @@ namespace OneJourney.Tests.EditMode
         [Test]
         public void TryContinue_LegacyEventEntry_ReusesOriginalRandomAndSeedsFutureNodes()
         {
+            string path = CampaignSaveService.PrimaryPath;
+            var envelope = UnityEngine.JsonUtility.FromJson<LegacyEnvelope>(File.ReadAllText(path));
+            var data = UnityEngine.JsonUtility.FromJson<CampaignSaveData>(envelope.Payload);
+            envelope.SchemaVersion = 4;
+            data.Checkpoint = (int)SaveCheckpointKind.NodeEntry;
             int index = FindReachable(NodeType.Event);
-            foreach (var node in RegionMap.Nodes) node.EncounterSeed = 0;
-            Assert.IsTrue(GameRandom.TryCreate(RunSession.Random.CaptureState(), out var rng, out _));
-            var pool = RegionMap.Nodes[index].EventPoolIds;
+            data.Map.Path.Add(index);
+            data.Map.VisitedIndexes.Add(index);
+            data.Map.CurrentNodeIndex = index;
+            WriteTestSave(path, envelope, data);
+            Assert.IsTrue(GameRandom.TryCreate(data.Random, out var rng, out _));
+            var pool = data.Map.Nodes[index].EventPoolIds;
             string expected = pool[rng.Next(pool.Length)];
-            RunSession.TryMoveToNode(index);
-            RunSession.Reset();
-            Assert.IsTrue(RunSession.TryContinue(out var issue), issue);
-            Assert.AreEqual(expected, RunSession.CurrentEvent.Id);
-            foreach (int next in RegionMap.ReachableNext())
-                Assert.Greater(RegionMap.Nodes[next].EncounterSeed, 0);
+            int nextRandom = rng.Next();
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                RunSession.Reset();
+                Assert.IsTrue(RunSession.TryContinue(out var issue), issue);
+                Assert.AreEqual(4, RegionMap.LayerCount);
+                Assert.AreEqual(expected, RunSession.CurrentEvent.Id);
+                Assert.AreEqual(nextRandom, RunSession.Random.Next());
+                foreach (int next in RegionMap.ReachableNext())
+                    Assert.Greater(RegionMap.Nodes[next].EncounterSeed, 0);
+            }
         }
 
         [Test]
@@ -1103,10 +1177,7 @@ namespace OneJourney.Tests.EditMode
             Assert.AreEqual(1, SecondSlotRecords());
         }
 
-        [TestCase(SaveCheckpointKind.Map, false)]
-        [TestCase(SaveCheckpointKind.NodeEntry, false)]
-        [TestCase(SaveCheckpointKind.Map, true)]
-        public void TryContinue_FourLayerJungle_RespectsCompletedLayersAndExistingUnlock(SaveCheckpointKind checkpoint, bool eliteWon)
+        private static void WriteFourLayerJungle(SaveCheckpointKind checkpoint, bool eliteWon, params int[] route)
         {
             RunSession.MarkGrasslandBossDefeated();
             Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(71)));
@@ -1117,13 +1188,21 @@ namespace OneJourney.Tests.EditMode
             envelope.SchemaVersion = 4;
             data.Flags.JungleEliteDefeated = eliteWon;
             data.Checkpoint = (int)checkpoint;
-            int column = data.Map.Nodes.FindIndex(n => n.Layer == 4 && n.Type == (int)NodeType.Combat) % 3;
-            data.Map.Path.AddRange(new[] { column, column + 3, column + 6 });
-            data.Map.VisitedIndexes.AddRange(data.Map.Path);
-            data.Map.CurrentNodeIndex = column + 6;
+            data.Map.Path.AddRange(route);
+            data.Map.VisitedIndexes.AddRange(route);
+            data.Map.CurrentNodeIndex = route[route.Length - 1];
             WriteTestSave(path, envelope, data);
             RunSession.Reset();
-            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+        }
+
+        [TestCase(SaveCheckpointKind.Map, false)]
+        [TestCase(SaveCheckpointKind.NodeEntry, false)]
+        [TestCase(SaveCheckpointKind.Map, true)]
+        public void TryContinue_FourLayerJungle_RespectsCompletedLayersAndExistingUnlock(SaveCheckpointKind checkpoint, bool eliteWon)
+        {
+            // 种子 71 的旧图左列经过精英，中列第 3 层为普通战斗。
+            WriteFourLayerJungle(checkpoint, eliteWon, eliteWon ? new[] { 0, 3, 6 } : new[] { 1, 4, 7 });
+            Assert.IsTrue(RunSession.TryContinue(out var issue), issue);
             Assert.AreEqual(4, RegionMap.LayerCount);
             if (checkpoint == SaveCheckpointKind.NodeEntry)
             {
@@ -1137,6 +1216,77 @@ namespace OneJourney.Tests.EditMode
             Assert.IsTrue(RunSession.TryContinue(out issue), issue);
             Assert.AreEqual(2, RunSession.RelicSlots);
             Assert.AreEqual(eliteWon ? 0 : 1, SecondSlotRecords());
+        }
+
+        [Test]
+        public void TryContinue_LegacyEliteEntry_UnlocksOnlyOnVictoryAndKeepsBothItems()
+        {
+            RunSession.AddRelic("R03");
+            WriteFourLayerJungle(SaveCheckpointKind.NodeEntry, false, 0, 3);
+            Assert.IsTrue(RunSession.TryContinue(out var issue), issue);
+            Assert.AreEqual(EncounterConfig.EncounterType.Elite, CombatManager.CurrentEncounterType);
+            Assert.AreEqual(1, RunSession.RelicSlots);
+            WinAndFinishRewards(2);
+            Assert.IsTrue(RunSession.JungleEliteDefeated);
+            RunSession.AddRelic("R04");
+            Assert.IsTrue(RunSession.TryApplyLoadout(RunSession.CampaignDeck.Active, new[] { "R03", "R04" }, out issue), issue);
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.AreEqual(4, RegionMap.LayerCount);
+            Assert.AreEqual(2, RegionMap.CurrentLayer);
+            Assert.IsTrue(RunSession.JungleEliteDefeated);
+            Assert.AreEqual(1, SecondSlotRecords());
+            CollectionAssert.AreEqual(new[] { "R03", "R04" }, RunSession.EquippedRelics);
+        }
+
+        [Test]
+        public void TryContinue_LegacyThirdLayerCamp_AppliesEntryOnceAndUnlocksOnLeave()
+        {
+            RunSession.SetRiskForTest(6);
+            WriteFourLayerJungle(SaveCheckpointKind.NodeEntry, false, 2, 5, 8);
+            Assert.IsTrue(RunSession.TryContinue(out var issue), issue);
+            Assert.AreEqual(GameState.Camp, RunSession.CurrentState);
+            Assert.AreEqual(4, RunSession.Risk);
+            Assert.AreEqual(1, RunSession.RelicSlots);
+            RunSession.UseCampAction(CampAction.Gather);
+            int food = RunSession.Food;
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.AreEqual(GameState.Camp, RunSession.CurrentState);
+            Assert.AreEqual(4, RunSession.Risk);
+            Assert.AreEqual(food, RunSession.Food);
+            Assert.AreEqual(CampAction.Gather, RunSession.UsedCampAction);
+            Assert.AreEqual(1, RunSession.RelicSlots);
+            Assert.IsTrue(RunSession.LeaveCamp());
+            Assert.AreEqual(2, RunSession.RelicSlots);
+            Assert.AreEqual(1, SecondSlotRecords());
+        }
+
+        [Test]
+        public void TryContinue_LegacyBossEntry_BackfillsOnceAndRestartsSameBattle()
+        {
+            WriteFourLayerJungle(SaveCheckpointKind.NodeEntry, false, 1, 4, 7, 9);
+            Assert.IsTrue(RunSession.TryContinue(out var issue), issue);
+            Assert.AreEqual(GameState.Combat, RunSession.CurrentState);
+            Assert.AreEqual("EN10", CombatManager.EnemyTeam[0].Id);
+            Assert.AreEqual(2, RunSession.RelicSlots);
+            Assert.AreEqual(1, SecondSlotRecords());
+            var hand = new List<string>(CombatManager.Deck.Hand);
+            int next = RunSession.Random.Next();
+            var saved = UnityEngine.JsonUtility.FromJson<LegacyEnvelope>(File.ReadAllText(CampaignSaveService.PrimaryPath));
+            Assert.AreEqual(5, saved.SchemaVersion);
+            var data = UnityEngine.JsonUtility.FromJson<CampaignSaveData>(saved.Payload);
+            Assert.AreEqual((int)SaveCheckpointKind.NodeEntry, data.Checkpoint);
+            Assert.IsTrue(data.Flags.SecondRelicSlotUnlocked);
+            Assert.IsFalse(data.Flags.JungleEliteDefeated);
+
+            RunSession.Reset();
+            Assert.IsTrue(RunSession.TryContinue(out issue), issue);
+            Assert.AreEqual(4, RegionMap.CurrentLayer);
+            Assert.AreEqual("EN10", CombatManager.EnemyTeam[0].Id);
+            CollectionAssert.AreEqual(hand, CombatManager.Deck.Hand);
+            Assert.AreEqual(next, RunSession.Random.Next());
+            Assert.AreEqual(1, SecondSlotRecords());
         }
 
         [Test]
@@ -1211,6 +1361,7 @@ namespace OneJourney.Tests.EditMode
             {
                 var node = map.Nodes[i];
                 node.Layer = i / 3 + 1;
+                node.EncounterSeed = 0;
                 node.NextIndexes.Clear();
                 if (i < 9) node.NextIndexes.Add(Math.Min(i + 3, 9));
             }
@@ -1222,7 +1373,9 @@ namespace OneJourney.Tests.EditMode
             if (envelope.SchemaVersion < 5) UseFourLayerMap(data.Map);
             envelope.Payload = UnityEngine.JsonUtility.ToJson(data);
             if (envelope.SchemaVersion < 5)
-                envelope.Payload = envelope.Payload.Replace("\"LayerCount\":0,", "");
+                envelope.Payload = envelope.Payload.Replace("\"LayerCount\":0,", "")
+                    .Replace("\"EncounterSeed\":0,", "")
+                    .Replace("\"SecondRelicSlotUnlocked\":false,", "");
             using (var sha = System.Security.Cryptography.SHA256.Create())
             {
                 byte[] hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(envelope.Payload));

@@ -54,6 +54,9 @@ aiEditMode: inherit
 - 版本 3 起保存 `CampaignFlagSaveData.JungleEliteDefeated`。版本 1、2 先按旧容量校验装备，再按当前解锁进度和原顺序截取装备列表。超额遗物仍在收藏，旧档未记录的密林精英进度不推断。
 - 版本 4 起保存 `PartnerSaveData.RecruitmentDeclines`，负数视为无效。版本 1 至 3 仅保留去重的 `EventFlags`，按 `PartnerDef.RecruitEventId` 匹配已完成事件，未招募的对应伙伴按放弃一次恢复，其他伙伴为 0。
 - A3-27.1 在版本 5 中新增 `RegionMapSaveData.LayerCount`。版本 1 至 4 按四层校验。版本 5 根据实际层数选择旧版构成或当前配置，逐层核对节点类型及数量（包括同层重复的普通战斗）、相邻层连线和已走路径。旧图再次存盘仍保留四层与原有连线。只有生成下一区域或开始新局时才使用新配置。A3-27.2 沿用版本 5，在 `CampaignFlagSaveData` 中将 `SecondRelicSlotUnlocked` 和 `JungleEliteDefeated` 分开保存。旧档保留精英胜利带来的槽位。缺少解锁标记又已完成保底层的存档在继续游戏时补开并保存。Map 检查点计入当前层，NodeEntry 和 Camp 只计入上一层。
+- A3-27.6 于 2026-12-31 通过用户验收。`CampaignSaveValidator.ValidateProgress` 在 `ValidateMap` 核对路径与连线后校验检查点和解锁记录。首领仅能从 `NodeEntry` 恢复战斗。若 `Map` 已走完最后一层，原区域将没有可选节点，校验器拒绝该存档。主档无效时按原流程尝试备份。
+- `JungleEliteDefeated` 为真时，必须已击败草原首领、当前位于密林，且已完成的路径中至少有一个精英节点。节点入口和营地内都排除当前层。经过精英节点可能实际打的是伏击，因此路径本身不会设置胜利标记。没有精英胜利标记时，仍按当前地图的保底层数校验第 2 槽。
+- `CampaignSaveTests.cs` 的四层样本省略旧格式没有的 `LayerCount`、`EncounterSeed` 和 `SecondRelicSlotUnlocked` 字段。测试覆盖旧图再存、跨区后读档、节点随机序列、营地行动和首领入口补开槽位。历史代码生成的样本验证另见[A3-27.6 迁移验证](implementation-plan.md#a3-276-存档升级与兼容p0)。
 - 安全点语义：新游戏地图、移动完成后的节点入口、事件完成、营地入口/操作、奖励全部完成并返回地图后写盘。NodeEntry 保存发生在随机抽取节点内容之前，因此战斗/事件/奖励中退出不会保存半结算状态，继续时会恢复 RNG 并从同一节点内容开头重启；Camp 检查点在入口效果结算后覆盖 NodeEntry，避免区域首次效果重复触发。
 - 明确不持久化：战斗单位副本、手牌/抽牌堆/弃牌堆/消耗区、回合/能量/护甲/流血/敌人意图、事件待选项、待领奖励和 UI 实例。它们要么由 NodeEntry 重新创建，要么必须在升级为下一安全点前完整清理。
 - `CampaignSaveTests.cs` — EditMode 用例：队伍站位与旧存档兼容、全状态与 RNG 往返、三类节点入口恢复、事件/营地/奖励自动存档、战斗中拒绝覆盖、主档回退、双档损坏、缺字段、版本 1 生命换算、营地准备、战后生命及结算删档；测试通过可注入目录隔离真实玩家存档。
