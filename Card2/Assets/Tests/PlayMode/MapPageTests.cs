@@ -117,6 +117,100 @@ namespace OneJourney.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ChangeLoadout_JungleMap_RefreshesScoutingOnlyOnApplyAndRestoresOnContinue()
+        {
+            RunSession.StartNewGame(71);
+            RunSession.MarkGrasslandBossDefeated();
+            Assert.IsTrue(RegionMap.Generate(ContentRegion.Jungle, new GameRandom(71)));
+            Assert.IsTrue(PartnerRoster.Recruit("P03"));
+            Assert.IsTrue(RunSession.CampaignDeck.AddCard("C02"));
+            RunSession.AddRelic("R01");
+            Assert.IsTrue(RunSession.TryApplyLoadout(RunSession.CampaignDeck.Active, Array.Empty<string>(), out var issue), issue);
+            RunSession.Reset();
+            FormationTests.Click("Button_继续游戏");
+            yield return null;
+            AssertScouting(0);
+            string randomState = JsonUtility.ToJson(RunSession.Random.CaptureState());
+
+            foreach (bool apply in new[] { false, true })
+            {
+                FormationTests.Click("HeaderPanel/FormationButton");
+                yield return null;
+                FormationTests.Click("Reserve/Row1");
+                yield return null;
+                FormationTests.Click("Detail/Toggle");
+                FormationTests.Click(apply ? "Panel/Apply" : "Panel/Cancel");
+                yield return null;
+                AssertScouting(apply ? 1 : 0);
+            }
+
+            foreach (bool apply in new[] { false, true })
+            {
+                FormationTests.Click("HeaderPanel/DeckButton");
+                yield return null;
+                FormationTests.Click("DeckPanel/Move");
+                yield return null;
+                FormationTests.Click("DeckPanel/RelicTab");
+                yield return null;
+                FormationTests.Click("Items/Item1");
+                yield return null;
+                FormationTests.Click("Detail/Replace");
+                yield return null;
+                FormationTests.Click(apply ? "Panel/Apply" : "Panel/Cancel");
+                yield return null;
+                Assert.AreEqual(apply ? 10 : 11, RunSession.CampaignDeck.Active.Count);
+                AssertScouting(apply ? 2 : 1);
+            }
+
+            FormationTests.Click("HeaderPanel/ReturnToMenuButton");
+            yield return null;
+            FormationTests.Click("Button_继续游戏");
+            yield return null;
+            yield return null;
+            CollectionAssert.AreEqual(new[] { "PLAYER", "P03" }, PartnerRoster.FormationIds());
+            CollectionAssert.AreEqual(new[] { "R01" }, RunSession.EquippedRelics);
+            Assert.AreEqual(10, RunSession.CampaignDeck.Active.Count);
+            AssertScouting(2);
+            var page = UnityEngine.Object.FindObjectOfType<MapPageView>();
+            Assert.AreEqual(page.PreferredButton.gameObject, EventSystem.current.currentSelectedGameObject);
+
+            FormationTests.Click("HeaderPanel/FormationButton");
+            yield return null;
+            FormationTests.Click("Active/Slot2");
+            yield return null;
+            FormationTests.Click("Detail/Toggle");
+            FormationTests.Click("Panel/Apply");
+            yield return null;
+            AssertScouting(1);
+            FormationTests.Click("HeaderPanel/RelicsButton");
+            yield return null;
+            FormationTests.Click("Detail/Remove");
+            yield return null;
+            FormationTests.Click("Panel/Apply");
+            yield return null;
+            AssertScouting(0);
+            Assert.AreEqual(randomState, JsonUtility.ToJson(RunSession.Random.CaptureState()));
+        }
+
+        private static void AssertScouting(int range)
+        {
+            Assert.AreEqual(GameState.Map, RunSession.CurrentState);
+            Assert.AreEqual(0, RegionMap.CurrentLayer);
+            Assert.AreEqual(range, RunSession.ScoutRange);
+            for (int layer = 1; layer <= 2; layer++)
+            {
+                int index = Enumerable.Range(0, RegionMap.Nodes.Count)
+                    .First(i => RegionMap.Nodes[i].Layer == layer && RegionMap.Nodes[i].Type == NodeType.Combat);
+                var node = GameObject.Find("MapNode_" + index).transform;
+                string expected = layer <= range ? RunSession.ScoutEncounter(index, -1, out _) : "第 " + layer + " 层";
+                Assert.IsNotEmpty(expected);
+                Assert.AreEqual(expected, node.Find("Layer").GetComponent<TMP_Text>().text);
+                if (layer == 2)
+                    Assert.AreEqual(range == 2, node.Find("State").GetComponent<TMP_Text>().text == "预计遭遇");
+            }
+        }
+
+        [UnityTest]
         public IEnumerator LeaveCamp_JungleFourthLayer_ShowsUnlockOnMapOnce()
         {
             RunSession.StartNewGame(71);

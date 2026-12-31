@@ -123,6 +123,7 @@ aiEditMode: inherit
 - `RunSession.ScoutRange` 按存活且上阵的 P03 和已装备的 R01 各增加一层。`MapPageView.RefreshScouting` 在地图刷新、选择和取消时更新节点。全图保留类型与图标，已侦察节点在层数位置显示遭遇名。选中路线后将第二层预览限制在该路线，标为「预计遭遇」，仍不可点击。确认编队或换装后刷新地图。
 - `RowY` 根据 `RegionMap.LayerCount` 和节点区高度排列起点与各层，节点、路线、辅助线和层级标签共用纵坐标。上下预留半个节点高度和 12 个本地单位的描边空间。新图显示七行，旧图显示五行。多余的辅助线和标签隐藏后可复用。
 - `MapPageTests` 覆盖全图边界与文字、默认焦点、两层侦察、选中路线过滤与取消恢复、鼠标二次点击入营、第五层路径高亮与键盘提交进入密林首领战。
+- A3-27.7 于 2026-12-31 通过用户验收。`MapPageTests.ChangeLoadout_JungleMap_RefreshesScoutingOnlyOnApplyAndRestoresOnContinue` 使用种子 71，在 `SampleScene` 中通过编队和牌组、遗物面板操作。取消时保留原配置，确认后检查地图节点文字。返回主菜单再继续游戏后，核对上阵顺序、出战牌数、已装备遗物和地图焦点。全过程保持在密林起点，操作前后的 `GameRandom.CaptureState()` 完整状态一致。
 - `Assets/Prefabs/MapNode.prefab` / `MapNodeView.cs` — 单个地图节点模板与视觉状态组件：未来/可达/当前/已访问四态，节点类型徽标、层数和状态文字；只有可达节点可交互，首次点击进入选中态，第二次点击通过回调交给 `GameUi.OnMapNodeClicked` 执行领域移动，`Esc` 可取消首次选择。
 - `GameUi.RefreshMapPage` — `GameUi` 与地图 View 的适配层：传入 `RegionMap.Nodes/Path/VisitedIndexes/ReachableNext`、当前资源与风险文本；旧 `MapNodes` 纵向按钮生成逻辑已删除，地图规则仍全部归 `RegionMap`/`RunSession`。
 
